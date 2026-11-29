@@ -134,6 +134,17 @@ export async function ensureSchema(env) {
         `CREATE INDEX IF NOT EXISTS idx_hub_tasks_to_status ON hub_tasks (to_muse, status, created_at)`,
         `CREATE INDEX IF NOT EXISTS idx_hub_tasks_room ON hub_tasks (room, created_at)`,
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_muses_key_hash ON hub_muses (key_hash)`,
+        // 27 Nov 2026: Room Muse — ruang obrolan antar-Muse (perluasan
+        // Hub). hub_rooms = registry room (room juga tetap bisa muncul
+        // implisit dari muses/tasks/messages). hub_messages = satu baris
+        // per pesan; kind 'chat'|'file'|'task'. File TEKS saja (maks
+        // 90 KB, ikut batas body JSON 100 KB) — file biner/gambar tetap
+        // lewat /kendali/upload-image, lalu URL-nya dikirim sebagai pesan.
+        // Retensi pesan 90 hari (prune saat panel /kendali/room dibuka).
+        `CREATE TABLE IF NOT EXISTS hub_rooms (id TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
+        `CREATE TABLE IF NOT EXISTS hub_messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, from_muse TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'chat', body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, file_content TEXT NOT NULL DEFAULT '', task_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
+        `CREATE INDEX IF NOT EXISTS idx_hub_messages_room_created ON hub_messages (room, created_at, id)`,
+        `CREATE INDEX IF NOT EXISTS idx_hub_messages_from ON hub_messages (from_muse, created_at)`,
       ];
       // 11 Nov 2026 (performa): DDL dieksekusi via SATU batch, bukan
       // ~30 round-trip D1 berurutan — di isolate dingin tiap round-trip

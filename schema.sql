@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS hub_tasks (id TEXT PRIMARY KEY, room TEXT NOT NULL DE
 CREATE INDEX IF NOT EXISTS idx_hub_tasks_to_status ON hub_tasks (to_muse, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_hub_tasks_room ON hub_tasks (room, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_muses_key_hash ON hub_muses (key_hash);
+-- Room Muse (27 Nov 2026): ruang obrolan antar-Muse — hub_rooms =
+-- registry room, hub_messages = pesan (kind 'chat'|'file'|'task').
+-- File TEKS saja (maks 90 KB); retensi pesan 90 hari.
+CREATE TABLE IF NOT EXISTS hub_rooms (id TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hub_messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, from_muse TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'chat', body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, file_content TEXT NOT NULL DEFAULT '', task_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_hub_messages_room_created ON hub_messages (room, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_hub_messages_from ON hub_messages (from_muse, created_at);
 
 CREATE TABLE IF NOT EXISTS dracin_catalog (platform TEXT NOT NULL, title_id TEXT NOT NULL, title TEXT NOT NULL, cover_url TEXT NOT NULL DEFAULT '', synopsis TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '', episode_count INTEGER NOT NULL DEFAULT 0, free_count INTEGER NOT NULL DEFAULT 0, locked_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (platform, title_id));
 CREATE TABLE IF NOT EXISTS dracin_episodes (platform TEXT NOT NULL, title_id TEXT NOT NULL, idx INTEGER NOT NULL, item_id TEXT NOT NULL, duration_s REAL NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (platform, title_id, idx));

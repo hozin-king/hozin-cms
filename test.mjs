@@ -84,6 +84,9 @@ class MockDB {
     // Hub Muse (22 Nov 2026): hub_muses + hub_tasks (cms-db).
     this.hubMuses = []; // {id, name, key_hash, room, created_at, last_seen_at}
     this.hubTasks = []; // {id, room, from_muse, to_muse, title, body, status, done_note, created_at, updated_at}
+    // Room Muse (27 Nov 2026): hub_rooms + hub_messages (cms-db).
+    this.hubRooms = []; // {id, description, created_at}
+    this.hubMessages = []; // {id, room, from_muse, kind, body, file_name, file_size, file_content, task_id, created_at}
     // v86: fixture gambar + versi Cerpen (tabel cerpen_images + cerpen_version, D1 stopwatch-db)
     // data berupa Array angka — bentuk asli BLOB dari D1 (bukan string).
     this.cerpenImages = [{ path: 'covers/cover_01.jpg.enc', data: [...new TextEncoder().encode('GAMBAR-ENKRIPSI-UJI')], sha256: 'abc123', size: 20 }];
@@ -1497,6 +1500,44 @@ class MockDB {
     if (s.startsWith('UPDATE hub_tasks SET status = ?, done_note = ?, updated_at = ? WHERE id = ?')) { const t = this.hubTasks.find(x => x.id === a[3]); if (t) { t.status = a[0]; t.done_note = a[1]; t.updated_at = a[2]; } return []; }
     if (s.startsWith('SELECT id, name, room, created_at, last_seen_at FROM hub_muses ORDER BY created_at ASC')) return [...this.hubMuses].sort((x, y) => x.created_at - y.created_at).map(m => ({ id: m.id, name: m.name, room: m.room, created_at: m.created_at, last_seen_at: m.last_seen_at }));
     if (s.startsWith('INSERT INTO hub_muses')) { this.hubMuses.push({ id: a[0], name: a[1], key_hash: a[2], room: a[3], created_at: a[4], last_seen_at: null }); return []; }
+    // -- Room Muse (27 Nov 2026) --
+    if (s.startsWith('SELECT COUNT(*) AS c FROM hub_rooms')) return [{ c: this.hubRooms.length }];
+    if (s.startsWith('SELECT COUNT(*) AS c FROM hub_messages')) return [{ c: this.hubMessages.length }];
+    if (s.startsWith('SELECT id, description, created_at FROM hub_rooms ORDER BY id ASC')) return [...this.hubRooms].sort((x, y) => x.id.localeCompare(y.id)).map(r => ({ ...r }));
+    if (s.startsWith('SELECT DISTINCT room FROM hub_muses')) return [...new Set(this.hubMuses.map(m => m.room))].map(room => ({ room }));
+    // NOTE: pola WHERE to_muse harus dicek SEBELUM pola tanpa WHERE
+    // (startsWith) supaya daftar room Muse tidak bocor ke semua room.
+    if (s.startsWith('SELECT DISTINCT room FROM hub_tasks WHERE to_muse = ?')) return [...new Set(this.hubTasks.filter(t => t.to_muse === a[0]).map(t => t.room))].map(room => ({ room }));
+    if (s.startsWith('SELECT DISTINCT room FROM hub_tasks')) return [...new Set(this.hubTasks.map(t => t.room))].map(room => ({ room }));
+    if (s.startsWith('SELECT DISTINCT room FROM hub_messages WHERE from_muse = ?')) return [...new Set(this.hubMessages.filter(m => m.from_muse === a[0]).map(m => m.room))].map(room => ({ room }));
+    if (s.startsWith('SELECT room, COUNT(*) AS c, MAX(created_at) AS last_at FROM hub_messages GROUP BY room')) {
+      const g = {};
+      for (const m of this.hubMessages) { g[m.room] = g[m.room] || { room: m.room, c: 0, last_at: 0 }; g[m.room].c++; g[m.room].last_at = Math.max(g[m.room].last_at, m.created_at); }
+      return Object.values(g);
+    }
+    if (s.startsWith('SELECT id FROM hub_rooms WHERE id = ?')) return this.hubRooms.filter(r => r.id === a[0]).map(r => ({ id: r.id }));
+    if (s.startsWith('INSERT INTO hub_rooms')) { this.hubRooms.push({ id: a[0], description: a[1], created_at: a[2] }); return []; }
+    if (s.startsWith('SELECT 1 FROM hub_tasks WHERE to_muse = ? AND room = ? LIMIT 1')) return this.hubTasks.some(t => t.to_muse === a[0] && t.room === a[1]) ? [{ x: 1 }] : [];
+    if (s.startsWith('SELECT 1 FROM hub_messages WHERE from_muse = ? AND room = ? LIMIT 1')) return this.hubMessages.some(m => m.from_muse === a[0] && m.room === a[1]) ? [{ x: 1 }] : [];
+    if (s.startsWith('SELECT created_at FROM hub_messages WHERE id = ?')) { const m = this.hubMessages.find(x => x.id === a[0]); return m ? [{ created_at: m.created_at }] : []; }
+    if (s.startsWith('SELECT id, room, from_muse, kind, body, file_name, file_size, task_id, created_at FROM hub_messages WHERE room = ? AND (created_at > ?')) {
+      return this.hubMessages.filter(m => m.room === a[0] && (m.created_at > a[1] || (m.created_at === a[1] && m.id > a[3]))).sort((x, y) => (x.created_at - y.created_at) || (x.id < y.id ? -1 : 1)).slice(0, a[4]).map(m => ({ id: m.id, room: m.room, from_muse: m.from_muse, kind: m.kind, body: m.body, file_name: m.file_name, file_size: m.file_size, task_id: m.task_id, created_at: m.created_at }));
+    }
+    if (s.startsWith('SELECT id, room, from_muse, kind, body, file_name, file_size, task_id, created_at FROM hub_messages WHERE room = ? ORDER BY created_at ASC, id ASC LIMIT ?')) {
+      return this.hubMessages.filter(m => m.room === a[0]).sort((x, y) => (x.created_at - y.created_at) || (x.id < y.id ? -1 : 1)).slice(0, a[1]).map(m => ({ id: m.id, room: m.room, from_muse: m.from_muse, kind: m.kind, body: m.body, file_name: m.file_name, file_size: m.file_size, task_id: m.task_id, created_at: m.created_at }));
+    }
+    if (s.startsWith('SELECT id, room, from_muse, kind, body, file_name, file_size, task_id, created_at FROM hub_messages WHERE room = ? ORDER BY created_at DESC, id DESC LIMIT 50')) {
+      return this.hubMessages.filter(m => m.room === a[0]).sort((x, y) => (y.created_at - x.created_at) || (x.id < y.id ? 1 : -1)).slice(0, 50).map(m => ({ id: m.id, room: m.room, from_muse: m.from_muse, kind: m.kind, body: m.body, file_name: m.file_name, file_size: m.file_size, task_id: m.task_id, created_at: m.created_at }));
+    }
+    if (s.startsWith('INSERT INTO hub_messages')) { this.hubMessages.push({ id: a[0], room: a[1], from_muse: a[2], kind: a[3], body: a[4], file_name: a[5], file_size: a[6], file_content: a[7], task_id: a[8], created_at: a[9] }); return []; }
+    if (s.startsWith('SELECT id, room, from_muse, kind, body, file_name, file_size, file_content, task_id, created_at FROM hub_messages WHERE id = ?')) { const m = this.hubMessages.find(x => x.id === a[0]); return m ? [{ ...m }] : []; }
+    if (s.startsWith('UPDATE hub_messages SET task_id = ? WHERE id = ?')) { const m = this.hubMessages.find(x => x.id === a[1]); if (m) m.task_id = a[0]; return []; }
+    if (s.startsWith('DELETE FROM hub_messages WHERE id IN (SELECT id FROM hub_messages WHERE created_at < ?')) {
+      const old = this.hubMessages.filter(m => m.created_at < a[0]).sort((x, y) => (x.created_at - y.created_at) || (x.id < y.id ? -1 : 1)).slice(0, a[1]);
+      for (const m of old) { const i = this.hubMessages.indexOf(m); if (i >= 0) this.hubMessages.splice(i, 1); }
+      return [];
+    }
+    if (s.startsWith('SELECT id, room, from_muse, to_muse, title, body, status, done_note, created_at, updated_at FROM hub_tasks ORDER BY created_at DESC LIMIT 20')) return [...this.hubTasks].sort((x, y) => y.created_at - x.created_at).slice(0, 20).map(t => ({ ...t }));
 
     throw new Error('Mock SQL tidak dikenal: ' + s);
   }
@@ -4926,6 +4967,79 @@ assert(r.status === 404 && garbageApiBody === hubNoKeyBody, '404: path api ngawu
 // Path ngawur di luar /api/* -> halaman 404 standar (bukan redirect login).
 r = await call('GET', '/halaman-yang-tidak-ada-xyz'); t = await r.text();
 assert(r.status === 404 && t.includes('Tidak ditemukan'), '404: path halaman ngawur -> halaman 404 standar');
+
+// ---- Room Muse (27 Nov 2026): obrolan + file teks + tugas dari pesan ----
+// Tanpa auth -> 404 di semua endpoint room.
+r = await hubCall('GET', '/api/hub/rooms', null);
+assert(r.status === 404, 'room: daftar room tanpa auth -> 404');
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages', null);
+assert(r.status === 404, 'room: pesan tanpa auth -> 404');
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages', { body: 'halo' });
+assert(r.status === 404, 'room: kirim pesan tanpa auth -> 404');
+r = await hubCall('GET', '/api/hub/files/msg-xxxxxxxxxxxx', null);
+assert(r.status === 404, 'room: file tanpa auth -> 404');
+// Admin buat room 'riset' (201), duplikat 409, id tidak valid 400.
+r = await hubCall('POST', '/api/hub/rooms', { id: 'riset', description: 'Room riset topik' }, hubAdmH); hj = await r.json();
+assert(r.status === 201 && hj.ok && hj.room.id === 'riset', 'room: admin buat room riset -> 201');
+r = await hubCall('POST', '/api/hub/rooms', { id: 'riset' }, hubAdmH);
+assert(r.status === 409, 'room: room duplikat -> 409');
+r = await hubCall('POST', '/api/hub/rooms', { id: 'Room Besar' }, hubAdmH);
+assert(r.status === 400, 'room: id room tidak valid -> 400');
+// Muse tidak boleh buat room.
+r = await hubCall('POST', '/api/hub/rooms', { id: 'nakal' }, { authorization: 'Bearer ' + ALYAA_KEY });
+assert(r.status === 404, 'room: muse buat room -> 404');
+// Alyaa kirim pesan ke room 'kantor' (room-nya sendiri) -> 201.
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages', { body: 'Halo Sekar, mulai riset ya.' }, { authorization: 'Bearer ' + ALYAA_KEY }); hj = await r.json();
+assert(r.status === 201 && hj.ok && hj.message.kind === 'chat' && hj.message.from_muse === 'alyaa', 'room: alyaa kirim pesan ke kantor -> 201');
+const MSG_ID = hj.message.id;
+// Alyaa tidak boleh kirim ke room 'riset' (bukan room-nya, tanpa tugas/pesan di sana) -> 404.
+r = await hubCall('POST', '/api/hub/rooms/riset/messages', { body: 'menyusup' }, { authorization: 'Bearer ' + ALYAA_KEY });
+assert(r.status === 404, 'room: alyaa kirim ke room lain -> 404');
+// Sekar polling pesan kantor -> 1 pesan; polling sejak MSG_ID -> kosong.
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages', null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.ok && hj.messages.length === 1 && hj.messages[0].id === MSG_ID, 'room: sekar polling pesan kantor -> 1 pesan');
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages?since=' + MSG_ID, null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.messages.length === 0, 'room: polling sejak pesan terakhir -> kosong');
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages?since=msg-tidakada', null, { authorization: 'Bearer ' + SEKAR_KEY });
+assert(r.status === 400, 'room: since tidak valid -> 400');
+// Daftar room: admin lihat 'kantor' + 'riset'; alyaa hanya 'kantor'.
+r = await hubCall('GET', '/api/hub/rooms', null, hubAdmH); hj = await r.json();
+assert(r.status === 200 && hj.rooms.length === 2 && hj.rooms.some(x => x.id === 'riset'), 'room: admin daftar room -> kantor + riset');
+r = await hubCall('GET', '/api/hub/rooms', null, { authorization: 'Bearer ' + ALYAA_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.rooms.length === 1 && hj.rooms[0].id === 'kantor', 'room: alyaa daftar room -> hanya kantor');
+// Alyaa lampirkan file teks ke kantor -> 201 kind file; isi file TIDAK
+// ikut di daftar pesan; unduh lewat /api/hub/files/:id.
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages', { body: 'draf naskah', file_name: 'naskah.txt', file_content: 'BAB 1\nHalo dunia.' }, { authorization: 'Bearer ' + ALYAA_KEY }); hj = await r.json();
+assert(r.status === 201 && hj.message.kind === 'file' && hj.message.file_name === 'naskah.txt', 'room: alyaa lampir file teks -> 201');
+const FILE_MSG_ID = hj.message.id;
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages', null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.messages.length === 2 && !('file_content' in hj.messages[1]), 'room: daftar pesan tanpa isi file');
+r = await hubCall('GET', '/api/hub/files/' + FILE_MSG_ID, null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.file.content === 'BAB 1\nHalo dunia.' && hj.file.name === 'naskah.txt', 'room: sekar unduh file -> isi cocok');
+// Unduh pesan chat sebagai file -> 404 (bukan pesan file).
+r = await hubCall('GET', '/api/hub/files/' + MSG_ID, null, { authorization: 'Bearer ' + SEKAR_KEY });
+assert(r.status === 404, 'room: unduh pesan chat sebagai file -> 404');
+// File tanpa isi / nama ber-slash -> 400.
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages', { body: '', file_name: 'x.txt', file_content: '' }, { authorization: 'Bearer ' + ALYAA_KEY });
+assert(r.status === 400, 'room: file isi kosong -> 400');
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages', { file_name: '../x.txt', file_content: 'x' }, { authorization: 'Bearer ' + ALYAA_KEY });
+assert(r.status === 400, 'room: nama file ber-slash -> 400');
+// Sekar jadikan pesan pertama sebagai tugas untuk Alyaa -> 201 + tautan.
+r = await hubCall('POST', '/api/hub/rooms/kantor/messages/' + MSG_ID + '/task', { to_muse: 'alyaa', title: 'Riset topik pasar malam' }, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 201 && hj.ok && hj.task.to_muse === 'alyaa' && hj.task.room === 'kantor' && hj.message_id === MSG_ID, 'room: sekar jadikan pesan tugas -> 201');
+const ROOM_TASK_ID = hj.task.id;
+r = await hubCall('GET', '/api/hub/rooms/kantor/messages', null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(hj.messages[0].task_id === ROOM_TASK_ID, 'room: pesan tertaut ke tugas');
+// Panel /kendali/room render sebagai admin (200, ada thread + form),
+// tanpa admin -> 404.
+r = await call('GET', '/kendali/room', null, hubCookie); t = await r.text();
+assert(r.status === 200 && t.includes('Room Muse') && t.includes('room-thread') && t.includes('ROOM_CSRF'), 'room: panel /kendali/room render sebagai admin');
+r = await call('GET', '/kendali/room'); t = await r.text();
+assert(r.status === 404 && t.includes('Tidak ditemukan'), 'room: panel tanpa admin -> 404');
+// Status ikut menghitung room + pesan.
+r = await hubCall('GET', '/api/hub/status', null, { authorization: 'Bearer ' + SEKAR_KEY }); hj = await r.json();
+assert(r.status === 200 && hj.rooms === 1 && hj.messages === 2, 'room: status -> rooms 1, messages 2');
+
 // Route publik tetap 200: beranda + versi cerpen + halaman login.
 r = await call('GET', '/'); t = await r.text();
 assert(r.status === 200, 'publik: beranda tetap 200');
