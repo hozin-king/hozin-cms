@@ -627,7 +627,7 @@ function cfGeo(request) {
   return { country: String(cf.country || '').slice(0, 8), city: String(cf.city || '').slice(0, 80) };
 }
 // Label jenis aktivitas yang diblokir, untuk globe publik /uptime.
-const SEC_KIND_LABEL = { login_gagal: 'login admin gagal', rate_limit: 'spam / dibatasi', kuota_habis: 'kuota API habis', csrf_gagal: 'token keamanan tidak valid' };
+const SEC_KIND_LABEL = { login_gagal: 'login admin gagal', rate_limit: 'spam / dibatasi', kuota_habis: 'kuota API habis', csrf_gagal: 'token keamanan tidak valid', cerpen_readonly: 'edit/hapus Cerpen ditolak (read-only)' };
 // Catat satu aktivitas yang diblokir untuk globe publik /uptime. TANPA IP:
 // hanya negara/kota kasar dari request.cf, supaya data yang tampil publik
 // aman. Fail-silent: pencatatan tidak boleh menggagalkan respons yang
@@ -3276,6 +3276,12 @@ async function handleFetch(request, env, ctx) {
     // di cerpen_api_keys (revoked=1 ditolak). Rate limit: daily_limit
     // per hari/key (WIB, default 10). Dedup 3 lapis (409): id target,
     // judul ternormalisasi, hash payload.
+    // Mode read-only (3 Des 2026): kind 'edit'/'delete' lewat kunci
+    // aplikasi DITOLAK 403 (error 'read_only') — tidak masuk antrean,
+    // tidak bisa di-auto-approve. Edit/hapus hanya lewat jalur admin
+    // yang sah (panel /kendali + /api/admin/cerpen-submissions, lalu
+    // applier VM). Kind konten baru (cerpen/season/komik/
+    // komik-episode) tetap masuk antrean seperti biasa.
     if (request.method === 'POST' && path === '/api/cerpen-submit') {
       const csJson = (obj, status) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
       if (!env.BACKUP_DB) return csJson({ ok: false, error: 'database tidak tersedia' }, 503);
@@ -3334,6 +3340,20 @@ async function handleFetch(request, env, ctx) {
       if (!data || typeof data !== 'object' || Array.isArray(data)) return bad('payload tidak valid');
       const kind = data.kind;
       if (!KINDS.includes(kind)) return bad('kind tidak valid');
+      // Mode read-only: edit/hapus lewat kunci aplikasi ditolak 403.
+      // Ditempatkan di sini (setelah auth kunci + kuota + parse JSON +
+      // validasi kind, SEBELUM validasi per-kind/dedup/INSERT) supaya
+      // usulan edit/delete tidak pernah tersimpan di antrean dan tidak
+      // bisa lolos lewat auto-approve. Tanpa kunci tetap 404 (auth
+      // tidak berubah); kind lain tetap lanjut normal. Penolakan ini
+      // BUKAN ban: tidak menambah skor deteksi, tidak mencabut kunci —
+      // aturan deteksi yang sudah ada (mis. root sendirian +0) tidak
+      // tersentuh. Jalur admin (/api/admin/cerpen-*, sesi + CSRF)
+      // tidak lewat sini, jadi tidak ikut terblokir.
+      if (kind === 'edit' || kind === 'delete') {
+        await logSecurityEvent(env, 'cerpen_readonly', request);
+        return csJson({ ok: false, error: 'read_only', message: 'Mode read-only: edit dan hapus konten lewat kunci aplikasi ditolak. Hubungi admin lewat panel /kendali.' }, 403);
+      }
       let targetId = '', title = '';
       if (kind === 'cerpen') {
         if (!isId(data.id)) return bad('id tidak valid');

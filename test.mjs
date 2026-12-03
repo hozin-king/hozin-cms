@@ -2813,6 +2813,39 @@ r = await call('GET', '/kendali/cerpen-api', null, cookie); t = await r.text();
 assert(r.status === 200 && t.includes('Auto-approve') && t.includes('data-cerpen-aa='), 'auto-approve: panel memuat status + tombol Auto-approve per key');
 // Key hilang -> 404
 r = await callJson('POST', '/api/admin/cerpen-keys/key-00000000/auto-approve', { mode: 'always' }, admH); assert(r.status === 404, 'auto-approve: key hilang -> 404');
+// 41b. Mode read-only (3 Des 2026): kind 'edit'/'delete' lewat kunci
+// aplikasi ditolak 403 {error:'read_only'} — tidak masuk antrean,
+// tidak bisa di-auto-approve; kind konten baru + jalur admin tetap jalan.
+const roBefore = env.BACKUP_DB.cerpenSubmissions.length;
+const roSecBefore = env.DB.securityEvents.length;
+const roEdit = (key) => callJson('POST', '/api/cerpen-submit', { kind: 'edit', id: 'cerpen-01', season: 1, no: 1, judul: 'Judul Baru Uji', isi: 'x'.repeat(300) }, { Authorization: 'Bearer ' + key });
+const roDelete = (key) => callJson('POST', '/api/cerpen-submit', { kind: 'delete', id: 'cerpen-01', alasan: 'hapus uji read-only' }, { Authorization: 'Bearer ' + key });
+// Tanpa kunci tetap 404 (auth tidak berubah); kunci salah tetap 404
+r = await roEdit(''); assert(r.status === 404, 'read-only: edit tanpa kunci ditolak 404');
+r = await roDelete('kunci-salah'); assert(r.status === 404, 'read-only: delete kunci salah ditolak 404');
+// Edit + delete valid -> 403 read_only, bukan ban, tanpa baris antrean baru
+r = await roEdit(aaKeyPlain); jj = await r.json();
+assert(r.status === 403 && jj.ok === false && jj.error === 'read_only' && typeof jj.message === 'string' && jj.message.length > 0, 'read-only: edit valid -> 403 read_only + pesan');
+r = await roDelete(aaKeyPlain); jj = await r.json();
+assert(r.status === 403 && jj.ok === false && jj.error === 'read_only', 'read-only: delete valid -> 403 read_only');
+assert(env.BACKUP_DB.cerpenSubmissions.length === roBefore, 'read-only: edit/delete tidak menambah antrean');
+assert(env.DB.securityEvents.length === roSecBefore + 2 && env.DB.securityEvents.filter(e => e.kind === 'cerpen_readonly').length === 2, 'read-only: penolakan tercatat di security_events (cerpen_readonly)');
+// Auto-approve 'always' TIDAK bisa melewati read-only
+r = await callJson('POST', '/api/admin/cerpen-keys/' + aaKeyId + '/auto-approve', { mode: 'always' }, admH); assert(r.status === 200, 'read-only: set auto-approve always untuk uji bypass');
+r = await roEdit(aaKeyPlain); jj = await r.json();
+assert(r.status === 403 && jj.error === 'read_only', 'read-only: edit tetap 403 walau auto-approve always');
+r = await roDelete(aaKeyPlain); assert(r.status === 403, 'read-only: delete tetap 403 walau auto-approve always');
+assert(env.BACKUP_DB.cerpenSubmissions.length === roBefore, 'read-only: edit/delete auto-approve tidak menambah antrean');
+r = await callJson('POST', '/api/admin/cerpen-keys/' + aaKeyId + '/auto-approve', { mode: 'off' }, admH); assert(r.status === 200, 'read-only: auto-approve dimatikan lagi');
+// Regresi: konten BARU tetap bisa masuk antrean (pending) + jalur admin
+// approve atas usulan pending itu tetap bekerja.
+r = await aaSubmit(7); jj = await r.json();
+assert(r.status === 201 && jj.ok && jj.status === 'pending', 'read-only: cerpen baru tetap 201 pending');
+const roNewId = jj.id;
+r = await callJson('POST', '/api/admin/cerpen-submissions/' + roNewId + '/approve', { note: 'lolos' }, admH); jj = await r.json();
+assert(r.status === 200 && jj.status === 'approved', 'read-only: admin approve usulan cerpen baru tetap 200');
+assert(env.BACKUP_DB.cerpenSubmissions.find(x => x.id === roNewId && x.status === 'approved'), 'read-only: usulan baru berstatus approved setelah approve admin');
+assert(env.BACKUP_DB.cerpenAdminAudit.some(a => a.action === 'submission_approve' && a.target_id === roNewId), 'read-only: approve admin menulis audit');
 // 42. Auto-backup .md (v69, 12 Nov 2026): POST /api/md-backup + endpoint
 // admin /api/admin/md-backup* + halaman /kendali/md-backup + viewer.
 const mdPlain = 'md-uji-plain-1234567890';
