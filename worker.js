@@ -1646,7 +1646,7 @@ async function renderTttAdminPanel(env, nav, notice, url, csrf) {
         if (!hcard || !hbody) return;
         document.getElementById('ttt-history-title').textContent = 'Riwayat penukaran ' + hcode;
         hcard.hidden = false;
-        hbody.innerHTML = '<p>Memuat…</p>';
+        hbody.innerHTML = '<div class="cms-skel" style="height:20px;margin:8px 0" aria-hidden="true"></div>' + '<div class="cms-skel" style="height:20px;margin:8px 0" aria-hidden="true"></div>' + '<div class="cms-skel" style="height:20px;margin:8px 0" aria-hidden="true"></div>';
         hcard.scrollIntoView({ block: 'nearest' });
         fetch('/api/taptap/admin/redeem/history?code=' + encodeURIComponent(hcode), { credentials: 'same-origin', headers: { 'x-csrf': TTT_CSRF } })
           .then(function(r){ return r.json(); })
@@ -4886,7 +4886,7 @@ requestAnimationFrame(draw);
         const maskDirty = plugins.some(p => p.id === 'filter-kotor');
         const commentHtml = renderCommentsTree(comments.results || [], votes, myVotes, csrfForComment, canReply, slug, maskDirty, { isAdmin: Boolean(admin), username: commenter ? commenter.username : null });
         const commentForm = canReply
-          ? `<form method="post" action="/post/${esc(slug)}/comment"><input type="hidden" name="csrf" value="${csrfForComment}"><label>Komentar sebagai ${admin ? 'Admin' : esc(commenter.username)}</label><textarea name="text" maxlength="2000" required></textarea><button type="submit">Kirim Komentar</button></form>`
+          ? `<form method="post" action="/post/${esc(slug)}/comment" class="cms-comment-form" data-commenter="${admin ? 'Admin' : esc(commenter.username)}" data-is-admin="${admin ? '1' : '0'}"><input type="hidden" name="csrf" value="${csrfForComment}"><label>Komentar sebagai ${admin ? 'Admin' : esc(commenter.username)}</label><textarea name="text" maxlength="2000" required></textarea><button type="submit">Kirim Komentar</button></form>`
           : `<div class="card"><p>Untuk berkomentar, login dulu atau buat akun.</p><p><a href="/akun">Login / Daftar Akun</a></p></div>`;
         const previewBanner = admin && (scheduled || meta.visibility !== 'public')
           ? `<div class="card"><p>Pratinjau admin: ${esc(visibilityLabel(post, nowIso))}${scheduled ? ' · terbit ' + esc(String(post.publish_at).slice(0, 16)) : ''}</p></div>`
@@ -4908,7 +4908,7 @@ requestAnimationFrame(draw);
         const detailTags = tagLinks(post);
         // Tracker waktu baca (v81): hanya untuk akun komentator yang login.
         const tracker = commenter ? readingTrackerScript(post.id, csrfForComment) : '';
-        const content = `${previewBanner}<article class="card"><h2>${esc(post.title)}</h2><p class="meta">${esc(post.category)} · ${esc(String(post.created_at || '').slice(0, 10))} · ${viewEye(views)}${metaHtml}</p>${detailTags ? `<p class="meta">${detailTags}</p>` : ''}${bodyHtml}</article>${adBanner(adImage, adLink, adText, adsenseClient, adsenseSlot)}${footers}<h3>Komentar</h3>${commentHtml}${notice}${commentForm}${tracker}`;
+        const content = `${previewBanner}<article class="card"><h2>${esc(post.title)}</h2><p class="meta">${esc(post.category)} · ${esc(String(post.created_at || '').slice(0, 10))} · ${viewEye(views)}${metaHtml}</p>${detailTags ? `<p class="meta">${detailTags}</p>` : ''}${bodyHtml}</article>${adBanner(adImage, adLink, adText, adsenseClient, adsenseSlot)}${footers}<h3>Komentar</h3><div id="cms-comments">${commentHtml}</div>${notice}${commentForm}${tracker}`;
         const res = html(await renderPage(env, post.title, content, { ...pageOpts(settingsMap, env), metaDesc: postExcerpt, metaImage: postImage, pageUrl: url.origin + '/post/' + slug, ogType: 'article' }), 200, /^ca-pub-\d+$/.test(String(adsenseClient || '').trim()) ? { 'content-security-policy': ADSENSE_CSP } : {});
         if (viewCookie) {
           const h = new Headers(res.headers);
