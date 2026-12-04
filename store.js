@@ -145,6 +145,16 @@ export async function ensureSchema(env) {
         `CREATE TABLE IF NOT EXISTS hub_messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, from_muse TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'chat', body TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', file_size INTEGER NOT NULL DEFAULT 0, file_content TEXT NOT NULL DEFAULT '', task_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
         `CREATE INDEX IF NOT EXISTS idx_hub_messages_room_created ON hub_messages (room, created_at, id)`,
         `CREATE INDEX IF NOT EXISTS idx_hub_messages_from ON hub_messages (from_muse, created_at)`,
+        // 4 Des 2026: sistem kunci online Save Data Editor (sde-otak.js).
+        // sde_keys: kunci pribadi HANYA sebagai hash SHA-256 (key_hash);
+        // plaintext 'SDE-XXXX-...' ditampilkan sekali saat dibuat, lalu
+        // tidak pernah disimpan. devices_json = id perangkat yang mengklaim.
+        // sde_logs: HANYA metadata (waktu, id kunci, hasil) — tidak pernah
+        // nilai kunci, token, atau IP.
+        `CREATE TABLE IF NOT EXISTS sde_keys (id TEXT PRIMARY KEY, key_hash TEXT UNIQUE NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', mode TEXT NOT NULL DEFAULT 'device_bound', max_devices INTEGER, devices_json TEXT NOT NULL DEFAULT '[]', expires_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_sde_keys_hash ON sde_keys(key_hash)`,
+        `CREATE TABLE IF NOT EXISTS sde_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key_id TEXT NOT NULL DEFAULT '', hasil TEXT NOT NULL)`,
+        `CREATE INDEX IF NOT EXISTS idx_sde_logs_ts ON sde_logs(ts)`,
       ];
       // 11 Nov 2026 (performa): DDL dieksekusi via SATU batch, bukan
       // ~30 round-trip D1 berurutan — di isolate dingin tiap round-trip
