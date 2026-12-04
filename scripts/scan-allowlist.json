@@ -1,0 +1,200 @@
+// scripts/scan-allowlist.json — Temuan pemindai yang BUKAN rahasia asli.
+// Setiap entri: {file, rule, match (regex atas NILAI temuan), reason}.
+// Nilai di sini semuanya placeholder/fixture publik yang SUDAH ADA di repo —
+// bukan kredensial live. Bila suatu saat ada temuan baru yang tidak tercakup,
+// scan-secrets.mjs gagal (exit 1) sampai entri ditambahkan (dengan alasan)
+// atau nilai itu DIROTASI bila ternyata rahasia asli.
+[
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "^test-admin-token$",
+    "reason": "Token admin palsu untuk MockDB/env test (ADMIN_TOKEN test) — bukan kredensial live."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "^test-loadtest-token$",
+    "reason": "Token loadtest palsu untuk env test — bukan kredensial live."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "rahasia123",
+    "reason": "Password akun komentator fiktif untuk uji spasi di awal/akhir password."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "^salah-salah-salah$",
+    "reason": "Kata sandi step-up yang sengaja salah untuk uji penolakan verifikasi (§39c.2 vault) — bukan kredensial live."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "^re_test$",
+    "reason": "API key Resend palsu untuk stub fetch pengiriman OTP di test."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "base64-long",
+    "match": "^c2RlLW90YWstcGxhY2Vob2xkZXItYmFzZTY0$",
+    "reason": "Placeholder KUNCI OTAK SDE untuk test (base64 dari teks 'sde-otak-placeholder-base64') — nilai asli diberikan Hozin lewat jalur aman saat integrasi, tidak pernah ada di repo."
+  },
+  {
+    "file": "cerpen-gate.js",
+    "rule": "hex-long",
+    "match": "^75ba028f4f9b401b3f414a2b9e63617fa35b503c692c5f6c188e3724a7a01c1d$",
+    "reason": "Fingerprint SHA-256 sertifikat penandatangan APK Cerpen Hozin — publik by design (dipakai gerbang versi untuk mengenali APK resmi; tercantum juga di assetlinks.json publik)."
+  },
+  {
+    "file": "worker.js",
+    "rule": "hex-long",
+    "match": "^75ba028f4f9b401b3f414a2b9e63617fa35b503c692c5f6c188e3724a7a01c1d$",
+    "reason": "Fingerprint SHA-256 sertifikat penandatangan APK Cerpen Hozin — publik by design (SHARE_FINGERPRINT, dipakai validasi share link)."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "hex-long",
+    "match": "^75ba028f4f9b401b3f414a2b9e63617fa35b503c692c5f6c188e3724a7a01c1d$",
+    "reason": "Fingerprint SHA-256 sertifikat penandatangan APK Cerpen Hozin (CERPEN_SIGNER + assert assetlinks) — publik by design."
+  },
+  {
+    "file": "worker.js",
+    "rule": "known-prefix",
+    "match": "BEGIN PRIVATE KEY",
+    "reason": "Literal pola di kode penelanjang PEM (worker.js:1314) yang menghapus header/footer dari kunci service account di secret PLAY_INTEGRITY_SA_JSON — bukan kunci itu sendiri."
+  },
+  {
+    "file": "package-lock.json",
+    "rule": "npm-integrity",
+    "match": ".*",
+    "reason": "Checksum sha512 paket npm dari registry publik (integrity hash) — bukan rahasia."
+  },
+  {
+    "file": "package-lock.json",
+    "rule": "base64-long",
+    "match": ".*",
+    "reason": "URL 'resolved' dan nama paket registry npm publik di package-lock.json — metadata paket, bukan rahasia."
+  },
+  {
+    "file": "worker.js",
+    "rule": "base64-blob",
+    "match": "^PCFkb2N0eXBlIGh0bWw+",
+    "reason": "Halaman pemeliharaan (maintenance) dalam bentuk base64 — decode awalnya '<!doctype html>', template publik, bukan kredensial."
+  },
+  {
+    "file": "dl.js",
+    "rule": "base64-long",
+    "match": "^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$",
+    "reason": "Alfabet base62 (B62) untuk kode pendek link download — konstanta alfabet, bukan rahasia."
+  },
+  {
+    "file": "coins.js",
+    "rule": "base64-long",
+    "match": "^ABCDEFGHJKLMNPQRSTUVWXYZ23456789$",
+    "reason": "Alfabet kode voucher koin (tanpa 0/1/I/O) — konstanta alfabet, bukan rahasia."
+  },
+  {
+    "file": "worker.js",
+    "rule": "base64-long",
+    "match": "^ABCDEFGHJKLMNPQRSTUVWXYZ23456789$",
+    "reason": "Alfabet acak yang sama (tanpa 0/1/I/O) untuk kode di Super Panel — konstanta alfabet, bukan rahasia."
+  },
+  {
+    "file": "editor.js",
+    "rule": "base64-long",
+    "match": "^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-$",
+    "reason": "Alfabet ID video YouTube (isVidId) — konstanta alfabet, bukan rahasia."
+  },
+  {
+    "file": "cerpen-admin.js",
+    "rule": "base64-long",
+    "match": "^application/x-www-form-urlencoded$",
+    "reason": "String MIME type 'application/x-www-form-urlencoded' untuk fetch token Play Integrity — bukan rahasia."
+  },
+  {
+    "file": "worker.js",
+    "rule": "base64-long",
+    "match": "^application/x-www-form-urlencoded$",
+    "reason": "String MIME type 'application/x-www-form-urlencoded' untuk fetch token Play Integrity — bukan rahasia."
+  },
+  {
+    "file": "worker.js",
+    "rule": "base64-long",
+    "match": "^buyUpgrade/buyAutoClick/buyBattery/refuel$",
+    "reason": "Nama-nama fungsi client game di komentar kode (worker.js:931) — bukan rahasia."
+  },
+  {
+    "file": "worker.js",
+    "rule": "assigned-secret",
+    "match": "COMMENTER_PASSWORD_MIN",
+    "reason": "False positive: pesan error yang merangkai NAMA konstanta batas panjang password (worker.js:5121), bukan nilai password."
+  },
+  {
+    "file": "themes.js",
+    "rule": "base64-long",
+    "match": "^com/hozin-king/hozin-cms/main/public/logo/",
+    "reason": "Path URL logo/favicon publik dari raw.githubusercontent.com (repo tetap publik) — bukan rahasia."
+  },
+  {
+    "file": "RESTORE.md",
+    "rule": "base64-long",
+    "match": "^/workspace/your_files/Audit-Keamanan-HozinCMS-2026-11-21$",
+    "reason": "Path file lokal di dokumen restore (RESTORE.md:134) — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "base64-long",
+    "match": "^application/x-www-form-urlencoded$",
+    "reason": "String MIME type 'application/x-www-form-urlencoded' di helper test — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "base64-long",
+    "match": "^com/hozin-king/hozin-cms/main/public/logo/og-image-1200x630$",
+    "reason": "Path URL og:image publik dari raw.githubusercontent.com di assert test — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "^test-dahono-key$",
+    "reason": "API key Dahono palsu untuk env test — bukan kredensial live."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "hex-long",
+    "match": "^A{40,}$",
+    "reason": "Token share palsu berisi huruf A berulang untuk uji landing 404 — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "hex-long",
+    "match": "^0{40,}$",
+    "reason": "Kunci Hub palsu berisi nol semua untuk uji auth 404 — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "hex-long",
+    "match": "^00a1([0-9a-f])\\1{36,}$",
+    "reason": "Hash commit git palsu yang disingkat (awalan 00a1 + satu karakter berulang, total 41–44 karakter) di fixture output git ls-remote — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "assigned-secret",
+    "match": "badToken|shareToken",
+    "reason": "False positive: pola '?token=' + nama_variabel di pemanggilan test (bukan nilai literal) — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "base64-long",
+    "match": "^com/repos/hozin-king/",
+    "reason": "URL stub API GitHub (api.github.com/repos/hozin-king/...) di test fetch — bukan rahasia."
+  },
+  {
+    "file": "test.mjs",
+    "rule": "base64-long",
+    "match": "^com/hozin-king/cerpen-hozin/releases/download/v1",
+    "reason": "URL stub unduhan rilis GitHub Cerpen (github.com/hozin-king/cerpen-hozin/releases/...) di test — bukan rahasia."
+  }
+]
