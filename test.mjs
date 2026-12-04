@@ -65,6 +65,8 @@ class MockDB {
     // SDE: kunci online Save Data Editor (sde-otak.js).
     this.sdeKeys = [];
     this.sdeLogs = [];
+    // Vault: log perubahan konfigurasi admin (vault.js, 4 Des 2026).
+    this.adminConfigLog = [];
     // v67: fixture share link Cerpen (tabel cerpen_share_links + cerpen_share_opens)
     this.cerpenShareLinks = [];
     this.cerpenShareOpens = [];
@@ -183,6 +185,7 @@ class MockDB {
       if (m) this.settings.set(m[1], a[0]);
       return [];
     }
+    if (s.startsWith('DELETE FROM cms_settings WHERE key = ?')) { this.settings.delete(a[0]); return []; }
     if (s.startsWith('INSERT OR IGNORE INTO cms_plugins')) { if (!this.plugins.has(a[0])) this.plugins.set(a[0], 1); return []; }
     if (s.startsWith('INSERT INTO cms_posts')) {
       const isSeed = s.includes("'text', 'public'");
@@ -478,6 +481,8 @@ class MockDB {
     if (s.startsWith('UPDATE sde_keys SET status = ?')) { const k = this.sdeKeys.find(x => x.id === a[2]); if (k) { k.status = a[0]; k.updated_at = a[1]; } return []; }
     if (s.startsWith('INSERT INTO sde_logs')) { this.sdeLogs.push({ ts: a[0], key_id: a[1], hasil: a[2] }); return []; }
     if (s.startsWith('SELECT ts, key_id, hasil FROM sde_logs ORDER BY ts DESC LIMIT ?')) return [...this.sdeLogs].sort((x, y) => y.ts - x.ts).slice(0, a[0]);
+    if (s.startsWith('INSERT INTO admin_config_log')) { this.adminConfigLog.push({ ts: a[0], aksi: a[1], kunci: a[2], detail: a[3] }); return []; }
+    if (s.startsWith('SELECT ts, aksi, kunci, detail FROM admin_config_log ORDER BY ts DESC LIMIT ?')) return [...this.adminConfigLog].sort((x, y) => y.ts - x.ts).slice(0, a[0]);
     if (s.startsWith('INSERT INTO md_backup_keys')) { this.mdBackupKeys.push({ key_id: a[0], key_hash: a[1], name: a[2], created_at: a[3], revoked: 0, daily_limit: a[4] }); return []; }
     if (s.startsWith('UPDATE cerpen_api_keys SET daily_limit = ?')) { const k = this.cerpenApiKeys.find(x => x.key_id === a[1]); if (k) k.daily_limit = a[0]; return []; }
     if (s.startsWith('UPDATE cerpen_api_keys SET revoked = ?')) { const k = this.cerpenApiKeys.find(x => x.key_id === a[1]); if (k) k.revoked = a[0]; return []; }
@@ -1562,7 +1567,7 @@ class MockDB {
     throw new Error('Mock SQL tidak dikenal: ' + s);
   }
 }
-const env = { DB: new MockDB(), BACKUP_DB: new MockDB(), ADMIN_TOKEN: 'test-admin-token', CERPEN_PATH_KEY: '11'.repeat(32), RESEND_API_KEY: 're_test' };
+const env = { DB: new MockDB(), BACKUP_DB: new MockDB(), ADMIN_TOKEN: 'test-admin-token', CERPEN_PATH_KEY: '11'.repeat(32), RESEND_API_KEY: 're_test', VAULT_MASTER_KEY: 'test-vault-master-key' };
 // v83: stub fetch untuk pengiriman OTP — hanya panggilan Resend yang dicegat,
 // sisanya diteruskan ke fetch asli supaya tes lain tidak berubah.
 const resendCalls = [];
@@ -1706,9 +1711,9 @@ r = await call('POST', '/kendali/comments/approve', { csrf, id: String(commentId
 r = await call('GET', '/post/post-uji'); t = await r.text(); assert(t.includes('Komentar uji'), 'komentar disetujui tampil');
 
 // 5. Ganti tema ke gelap + nonaktifkan plugin share, cek halaman berubah
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'gelap' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'gelap', step_up_password: 'test-admin-token' }, cookie);
 r = await call('GET', '/'); t = await r.text(); assert(t.includes('#05070d'), 'tema gelap terpakai (identitas situs lama, bukan slate generik)');
-r = await call('POST', '/kendali/plugins/toggle', { csrf, id: 'share', enabled: '0' }, cookie);
+r = await call('POST', '/kendali/plugins/toggle', { csrf, id: 'share', enabled: '0', step_up_password: 'test-admin-token' }, cookie);
 r = await call('GET', '/post/post-uji'); t = await r.text(); assert(!t.includes('Bagikan:'), 'plugin share nonaktif hilang dari post');
 
 // 6. XSS: komentar berisi tag script harus di-escape, bukan dieksekusi
@@ -1959,7 +1964,7 @@ r = await call('POST', '/kendali/posts/update', { id: sampul.id, title: 'Jahat',
 assert(r.status === 403, 'update post tanpa CSRF ditolak');
 // 16. Foto profil + iklan manual + pagination (perintah pemilik 30 Okt 2026 12:19)
 // Simpan foto + iklan lewat Pengaturan, cek tampil di beranda dan detail
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'gelap', site_avatar: 'https://x.test/avatar.png', ad_image: 'https://x.test/banner.png', ad_link: 'https://x.test/promo', ad_text: 'Promo Uji' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'gelap', site_avatar: 'https://x.test/avatar.png', ad_image: 'https://x.test/banner.png', ad_link: 'https://x.test/promo', ad_text: 'Promo Uji' }, cookie);
 assert(r.status === 303, 'pengaturan foto + iklan tersimpan');
 r = await call('GET', '/'); t = await r.text();
 assert(t.includes('https://x.test/avatar.png'), 'header: foto profil tampil bila diisi');
@@ -1967,7 +1972,7 @@ assert(t.includes('Iklan') && t.includes('https://x.test/banner.png') && t.inclu
 r = await call('GET', '/post/' + sampul.slug); t = await r.text();
 assert(t.includes('https://x.test/banner.png'), 'detail post: slot iklan tampil di bawah isi');
 // URL aneh dibersihkan, tidak tampil
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'gelap', site_avatar: 'javascript:alert(1)', ad_image: '', ad_link: '', ad_text: '' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'gelap', site_avatar: 'javascript:alert(1)', ad_image: '', ad_link: '', ad_text: '' }, cookie);
 r = await call('GET', '/'); t = await r.text();
 assert(!t.includes('javascript:alert(1)') && !t.includes('Iklan'), 'foto + iklan: URL aneh dibersihkan, slot kosong tidak tampil');
 // Pagination: tambah 12 post dummy, halaman 1 hanya 10 terbaru, halaman 2 sisanya
@@ -2036,20 +2041,20 @@ const streak = JSON.parse(t);
 assert(typeof streak.ok === 'boolean' && (r.status === 200 || r.status === 502) && (r.status !== 200 || (typeof streak.totalContributions === 'number' && streak.currentStreak && typeof streak.currentStreak.length === 'number')), 'github-streak: proxy endpoint menjawab JSON (200 data / 502 fallback)');
 r = await call('GET', '/bio'); t = await r.text();
 assert(t.includes('Link donasi segera hadir'), 'bio: tanpa link donasi, tombol segera hadir');
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', donate_url: 'https://saweria.co/hozin' }, cookie); assert(r.status === 303, 'pengaturan: link donasi tersimpan');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', donate_url: 'https://saweria.co/hozin' }, cookie); assert(r.status === 303, 'pengaturan: link donasi tersimpan');
 r = await call('GET', '/bio'); t = await r.text();
 assert(t.includes('https://saweria.co/hozin') && t.includes('Donasi sekarang'), 'bio: link donasi dari pengaturan tampil + tombol aktif');
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('<label>AdSense</label>') && t.includes('Mati'), 'pengaturan: satu kolom AdSense tampil + status Mati saat kosong');
 assert(t.includes('name="donate_url"'), 'pengaturan: kolom link donasi tampil');
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'Hozin King', theme: 'gelap', adsense_client: 'ca-pub-1234567890123456', adsense_slot: '1234567890' }, cookie); assert(r.status === 303, 'pengaturan AdSense tersimpan');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'Hozin King', theme: 'gelap', adsense_client: 'ca-pub-1234567890123456', adsense_slot: '1234567890' }, cookie); assert(r.status === 303, 'pengaturan AdSense tersimpan');
 r = await call('GET', '/'); t = await r.text();
 assert(t.includes('adsbygoogle') && t.includes('ca-pub-1234567890123456'), 'AdSense: unit tampil di beranda bila client diisi');
 assert(t.includes('class="card adsense-box"') && t.includes('data-ad-status') && t.includes('MutationObserver'), 'AdSense: unit kosong disembunyikan — wrapper adsense-box + observer data-ad-status');
 assert(t.includes('class="card adsense-box" style="text-align:center;display:none"') && (t.includes("'filled'") || t.includes('"filled"')), 'AdSense: unit mulai tersembunyi, baru tampil bila data-ad-status=filled');
 assert(r.headers.get('content-security-policy') && r.headers.get('content-security-policy').includes('pagead2.googlesyndication.com'), 'AdSense: CSP dilonggarkan hanya untuk domain Google Ads');
 // AdSense: satu kolom — tempel script lengkap diekstrak jadi ID polos
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'Hozin King', theme: 'gelap', adsense_client: '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9999999999999999" crossorigin="anonymous"></script>' }, cookie); assert(r.status === 303, 'AdSense: tempelan script lengkap tersimpan');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'Hozin King', theme: 'gelap', adsense_client: '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9999999999999999" crossorigin="anonymous"></script>' }, cookie); assert(r.status === 303, 'AdSense: tempelan script lengkap tersimpan');
 r = await call('GET', '/'); t = await r.text();
 assert(t.includes('<meta name="google-adsense-account" content="ca-pub-9999999999999999">') && t.includes('adsbygoogle.js?client=ca-pub-9999999999999999'), 'AdSense: script + meta verifikasi tampil di <head> beranda');
 assert(t.indexOf('google-adsense-account') < t.indexOf('</head>'), 'AdSense: meta verifikasi berada di dalam <head>');
@@ -2060,11 +2065,11 @@ assert(t.includes('adsbygoogle.js?client=ca-pub-9999999999999999'), 'AdSense: sc
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('value="ca-pub-9999999999999999"') && t.includes('Aktif'), 'AdSense: kolom terisi ID polos hasil ekstraksi + status Aktif');
 // AdSense: input tanpa ID valid ditolak, nilai lama tetap
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'Hozin King', theme: 'gelap', adsense_client: 'bukan-id-adsense' }, cookie); assert(r.status === 303 && (r.headers.get('location') || '').includes('adsense-tidak-valid'), 'AdSense: input tanpa ID valid ditolak dengan pesan jelas');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'Hozin King', theme: 'gelap', adsense_client: 'bukan-id-adsense' }, cookie); assert(r.status === 303 && (r.headers.get('location') || '').includes('adsense-tidak-valid'), 'AdSense: input tanpa ID valid ditolak dengan pesan jelas');
 r = await call('GET', '/'); t = await r.text();
 assert(t.includes('ca-pub-9999999999999999') && !t.includes('bukan-id-adsense'), 'AdSense: nilai lama tetap dipakai setelah input ditolak');
 // AdSense: kolom dikosongkan = ketiganya mati
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'Hozin King', theme: 'gelap', adsense_client: '' }, cookie); assert(r.status === 303, 'AdSense: kolom dikosongkan tersimpan');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'Hozin King', theme: 'gelap', adsense_client: '' }, cookie); assert(r.status === 303, 'AdSense: kolom dikosongkan tersimpan');
 r = await call('GET', '/'); t = await r.text();
 assert(!t.includes('adsbygoogle') && !t.includes('google-adsense-account'), 'AdSense: script + meta hilang saat setting dikosongkan');
 r = await call('GET', '/ads.txt'); assert(r.status === 404, 'ads.txt: 404 saat setting kosong');
@@ -2101,7 +2106,7 @@ assert(t.includes('Blokir Komentar Berlink') && t.includes('Blokir Kata Kotor') 
 r = await call('POST', '/kendali/upload-image', { csrf }, userCookie); t = await r.text(); assert(r.status === 404 && t.includes('Tidak ditemukan'), 'upload imgbb: non-admin -> 404 (bukan dialihkan ke /akun)');
 r = await call('POST', '/kendali/upload-image', {}, cookie); assert(r.status === 403, 'upload imgbb: admin tanpa CSRF ditolak');
 r = await call('POST', '/kendali/upload-image', { csrf }, cookie); t = await r.text(); assert(r.status === 400 && t.includes('Kunci API ImgBB belum diset'), 'upload imgbb: tanpa kunci di Pengaturan ditolak 400, tidak panggil ImgBB');
-r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'testimgbbkey123456' }, cookie); assert(r.status === 303, 'pengaturan: tambah kunci ImgBB redirect');
+r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'testimgbbkey123456', step_up_password: 'test-admin-token' }, cookie); assert(r.status === 303, 'pengaturan: tambah kunci ImgBB redirect');
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('Kunci 1') && !t.includes('testimgbbkey123456'), 'pengaturan: kunci ImgBB tampil tersamar, bukan mentah');
 r = await call('POST', '/kendali/upload-image', { csrf }, cookie); t = await r.text(); assert(r.status === 400 && t.includes('Pilih file gambar dulu'), 'upload imgbb: kunci sudah ada, tanpa file ditolak 400');
@@ -2117,16 +2122,16 @@ r = await call('GET', '/kendali/super', null, cookie); t = await r.text();
 assert(t.includes('background:#3b82f6') && t.includes('width:100%'), 'super panel: grafik batang per-hari tampil (hari tertinggi = batang penuh)');
 r = await call('GET', '/api/pcbuilder-events'); t = await r.text();
 assert(r.status === 200 && !t.toLowerCase().includes('discount'), 'pcbuilder events: nonaktif tidak mengandung kata discount (game tidak salah diskon)');
-r = await call('POST', '/kendali/super/pcbuilder', { csrf, pcbuilder_active: '1', pcbuilder_message: 'Event akhir pekan' }, cookie); assert(r.status === 303 && (r.headers.get('location') || '') === '/kendali/super?notice=event-disimpan', 'super panel: simpan event PC Builder redirect ke super + notice');
+r = await call('POST', '/kendali/super/pcbuilder', { csrf, step_up_password: 'test-admin-token', pcbuilder_active: '1', pcbuilder_message: 'Event akhir pekan' }, cookie); assert(r.status === 303 && (r.headers.get('location') || '') === '/kendali/super?notice=event-disimpan', 'super panel: simpan event PC Builder redirect ke super + notice');
 r = await call('GET', '/api/pcbuilder-events'); t = await r.text();
 assert(t.includes('discount') && t.includes('10'), 'pcbuilder events: aktif mengandung discount 10');
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', return_to: '/kendali/super' }, cookie); assert((r.headers.get('location') || '') === '/kendali/super?notice=pengaturan-disimpan', 'pengaturan: return_to ke super panel jalan + notice');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', return_to: '/kendali/super' }, cookie); assert((r.headers.get('location') || '') === '/kendali/super?notice=pengaturan-disimpan', 'pengaturan: return_to ke super panel jalan + notice');
 // 25. Kunci ImgBB ganda + edit + pin + plugin toggle simpan (perintah pemilik 30 Okt 2026 13:13-13:15)
 env.DB.rateLimits = new Map();
-r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'secondimgbbkey789012' }, cookie); assert(r.status === 303, 'imgbb ganda: tambah kunci kedua redirect');
+r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'secondimgbbkey789012', step_up_password: 'test-admin-token' }, cookie); assert(r.status === 303, 'imgbb ganda: tambah kunci kedua redirect');
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('Kunci 1') && t.includes('Kunci 2') && t.includes('⚪'), 'imgbb ganda: 2 kunci tampil, status belum dicoba abu');
-r = await call('POST', '/kendali/imgbb/delete', { csrf, index: '1' }, cookie); assert(r.status === 303, 'imgbb ganda: hapus kunci kedua redirect');
+r = await call('POST', '/kendali/imgbb/delete', { csrf, index: '1', step_up_password: 'test-admin-token' }, cookie); assert(r.status === 303, 'imgbb ganda: hapus kunci kedua redirect');
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('Kunci 1') && !t.includes('Kunci 2'), 'imgbb ganda: kunci kedua terhapus, kunci pertama tetap');
 // Edit + pin: buat komentar baru, setujui, sematkan, edit pemilik
@@ -2147,7 +2152,7 @@ assert(env.DB.comments.find(c => c.id === pinCid).text.includes('edit admin'), '
 // Plugin toggle + simpan massal
 r = await call('GET', '/kendali/plugins', null, cookie); t = await r.text();
 assert(t.includes('Simpan Plugin') && t.includes('plugin-toggle') && !t.includes('/kendali/plugins/toggle'), 'plugin: halaman pakai toggle + tombol simpan, bukan tombol per plugin');
-r = await call('POST', '/kendali/plugins/save', { csrf, 'plugin_reading-time': '1' }, cookie); assert(r.status === 303, 'plugin: simpan massal redirect');
+r = await call('POST', '/kendali/plugins/save', { csrf, step_up_password: 'test-admin-token', 'plugin_reading-time': '1' }, cookie); assert(r.status === 303, 'plugin: simpan massal redirect');
 r = await call('GET', '/kendali/plugins', null, cookie); t = await r.text();
 assert(t.includes('name="plugin_reading-time" value="1" checked'), 'plugin: simpan massal menyimpan status toggle');
 // 26. Dashboard lengkap (perintah pemilik 30 Okt 2026 17:50)
@@ -2165,7 +2170,7 @@ r = await call('POST', '/post/post-uji/comment', { csrf: userCsrf, text: 'Koment
 const arCid = env.DB.comments[env.DB.comments.length - 1].id;
 r = await call('POST', '/kendali/comments/approve', { csrf, id: String(arCid) }, cookie); assert(r.status === 303, 'auto-reply: setujui tanpa secret tetap redirect (nonaktif default)');
 assert(!env.DB.comments.some(c => c.parent_id === arCid && c.name === 'Balasan Otomatis'), 'auto-reply: nonaktif/tanpa secret = tidak ada balasan bot');
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', auto_reply: '1' }, cookie); assert(r.status === 303, 'auto-reply: aktifkan toggle redirect');
+r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', auto_reply: '1' }, cookie); assert(r.status === 303, 'auto-reply: aktifkan toggle redirect');
 env.DAHONO_API_KEY = 'test-dahono-key';
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: 'Terima kasih atas komentarnya!' } }] }) });
@@ -2332,7 +2337,7 @@ r = await call('GET', '/kendali/posts', null, cookie); t = await r.text();
 assert(t.includes('AdminPg 25') && !t.includes('AdminPg 01') && t.includes('Halaman 1 dari'), 'pagination post: halaman 1 berisi 20 terbaru + info halaman');
 r = await call('GET', '/kendali/posts?page=2', null, cookie); t = await r.text();
 assert(t.includes('AdminPg 01') && !t.includes('AdminPg 25') && t.includes('Halaman 2 dari'), 'pagination post: halaman 2 berisi sisanya');
-r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', step_up_password: 'test-admin-token' }, cookie);
 assert((r.headers.get('location') || '') === '/kendali/settings?notice=pengaturan-disimpan', 'notice: simpan pengaturan redirect membawa notice');
 r = await call('GET', '/kendali/settings?notice=pengaturan-disimpan', null, cookie); t = await r.text();
 assert(t.includes('Berhasil:') && t.includes('Pengaturan disimpan.'), 'notice: banner berhasil tampil di halaman tujuan');
@@ -2492,7 +2497,7 @@ assert(r.status === 404, 'dracin: sync tanpa kunci ditolak 404');
 r = await call('GET', '/kendali/super', null, cookie); t = await r.text();
 assert(t.includes('API Dracin') && t.includes('Buat Kunci Baru'), 'super panel: kartu API Dracin tampil');
 const csrf37 = (t.match(/name="csrf" value="([^"]+)"/) || [])[1] || '';
-r = await call('POST', '/kendali/super/dracin-keys', { csrf: csrf37, action: 'create', name: 'tes-sync', scope: 'sync' }, cookie);
+r = await call('POST', '/kendali/super/dracin-keys', { csrf: csrf37, action: 'create', name: 'tes-sync', scope: 'sync', step_up_password: 'test-admin-token' }, cookie);
 t = await r.text();
 const rawKey = (t.match(/<code>([^<]+)<\/code>/) || [])[1] || '';
 assert(r.status === 200 && rawKey.length > 20, 'dracin: kunci baru tampil sekali setelah dibuat');
@@ -2551,28 +2556,28 @@ assert(t.includes('id="cerpen-editor"') && t.includes('cerpen-tab-row') && t.inc
 assert(t.includes('data-id="cerbung"') && t.includes('data-id="berita"') && t.includes('data-id="komik"') && t.includes('data-id="koleksi"'), 'cerpen-editor: keempat tab dirender sebagai baris (id read-only)');
 assert(csrf38.length > 10, 'cerpen-config: token CSRF baru untuk tes simpan');
 const cerpenValid = JSON.stringify({ version: 1, tabs: [{ id: 'komik', label: 'Komik Baru', visible: true }, { id: 'cerbung', label: 'Cerita', visible: true }, { id: 'berita', label: 'Berita', visible: false }, { id: 'koleksi', label: 'Koleksi', visible: true }], banner: 'Episode baru tiap hari!', accent: '#3b82f6' });
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: '{bukan json' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: '{bukan json' }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('cerpen-config-tidak-valid'), 'cerpen-config: JSON tidak valid ditolak + notice gagal');
 r = await call('GET', '/api/cerpen-config'); cerpenCfg = JSON.parse(await r.text());
 assert(cerpenCfg.tabs.length === 4 && cerpenCfg.tabs[0].id === 'cerbung' && cerpenCfg.banner === '', 'cerpen-config: JSON tidak valid tidak menimpa nilai lama (tetap default)');
 r = await call('GET', '/kendali/settings?notice=cerpen-config-tidak-valid', null, cookie); t = await r.text();
 assert(t.includes('Gagal:') && t.includes('tidak valid'), 'cerpen-config: notice gagal tampil di halaman Pengaturan');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [{ id: 'ngawur', label: 'X', visible: true }], banner: '', accent: '' }) }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [{ id: 'ngawur', label: 'X', visible: true }], banner: '', accent: '' }) }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('cerpen-config-tidak-valid'), 'cerpen-config: id tab di luar daftar ditolak');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [], banner: '', accent: 'biru' }) }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [], banner: '', accent: 'biru' }) }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('cerpen-config-tidak-valid'), 'cerpen-config: accent bukan #RRGGBB ditolak');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [], banner: 'x'.repeat(141), accent: '' }) }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [], banner: 'x'.repeat(141), accent: '' }) }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('cerpen-config-tidak-valid'), 'cerpen-config: banner >140 karakter ditolak');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenValid }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenValid }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('pengaturan-disimpan'), 'cerpen-config: config valid tersimpan');
 r = await call('GET', '/api/cerpen-config'); cerpenCfg = JSON.parse(await r.text());
 assert(cerpenCfg.tabs[0].id === 'komik' && cerpenCfg.tabs[0].label === 'Komik Baru' && cerpenCfg.tabs[2].visible === false && cerpenCfg.banner === 'Episode baru tiap hari!' && cerpenCfg.accent === '#3b82f6', 'cerpen-config: config valid terbaca di endpoint (urutan + label + visible + banner + accent)');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [{ id: 'cerbung', label: 'x'.repeat(31), visible: true }], banner: '', accent: '' }) }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: JSON.stringify({ version: 1, tabs: [{ id: 'cerbung', label: 'x'.repeat(31), visible: true }], banner: '', accent: '' }) }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('cerpen-config-tidak-valid'), 'cerpen-config: label >30 karakter ditolak');
 r = await call('GET', '/api/cerpen-config'); cerpenCfg = JSON.parse(await r.text());
 assert(cerpenCfg.tabs[0].id === 'komik' && cerpenCfg.accent === '#3b82f6', 'cerpen-config: penolakan tidak menimpa config valid yang sudah tersimpan');
 // Regresi: form Super Panel (tanpa field cerpen_config) tetap menyimpan.
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', return_to: '/kendali/super' }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', return_to: '/kendali/super' }, cookie);
 assert((r.headers.get('location') || '') === '/kendali/super?notice=pengaturan-disimpan', 'cerpen-config: form tanpa field cerpen_config tetap jalan (Super Panel)');
 r = await call('GET', '/api/cerpen-config'); cerpenCfg = JSON.parse(await r.text());
 assert(cerpenCfg.tabs[0].id === 'komik', 'cerpen-config: simpan tanpa field tidak menghapus config');
@@ -2587,11 +2592,11 @@ assert(cerpenCfg.version === 1 && cerpenCfg.tabs.length === 4 && cerpenCfg.tabs[
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(!t.includes('cerpen-tab-row') && !t.includes('id="cerpen-editor"') && t.includes('name="cerpen_config"'), 'cerpen-editor: config rusak di DB -> editor tidak tampil, textarea mentah tetap ada');
 const cerpenEdited = JSON.stringify({ version: 1, tabs: [{ id: 'berita', label: 'Berita', visible: true }, { id: 'cerbung', label: 'Cerita', visible: true }, { id: 'komik', label: 'Komik', visible: true }, { id: 'koleksi', label: 'Koleksi', visible: false }], banner: 'Baca dulu!', accent: '' });
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenEdited }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenEdited }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('pengaturan-disimpan'), 'cerpen-editor: hasil edit visual tersimpan');
 r = await call('GET', '/api/cerpen-config'); cerpenCfg = JSON.parse(await r.text());
 assert(cerpenCfg.tabs[0].id === 'berita' && cerpenCfg.tabs[3].visible === false && cerpenCfg.banner === 'Baca dulu!' && cerpenCfg.accent === '', 'cerpen-editor: urutan + tampil + banner hasil edit terbaca di endpoint');
-r = await call('POST', '/kendali/settings', { csrf: csrf38, site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenValid }, cookie);
+r = await call('POST', '/kendali/settings', { csrf: csrf38, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', cerpen_config: cerpenValid }, cookie);
 assert(r.status === 303 && (r.headers.get('location') || '').includes('pengaturan-disimpan'), 'cerpen-editor: config valid sebelumnya dipulihkan');
 // 39. Admin API Cerpen (v66, 12 Nov 2026): panel /kendali/cerpen-api + endpoint /api/admin/cerpen-*
 r = await call('GET', '/kendali', null, cookie); t = await r.text();
@@ -2710,6 +2715,104 @@ r = await call('GET', '/kendali/sde-kunci', null, cookie); t = await r.text();
 assert(r.status === 200 && t.includes('Kunci SDE') && t.includes('sde-create-form') && t.includes('sde-keys-body'), 'sde: panel /kendali/sde-kunci render sebagai admin');
 r = await call('GET', '/kendali/sde-kunci'); t = await r.text();
 assert(r.status === 404 && t.includes('Tidak ditemukan'), 'sde: panel tanpa admin -> 404');
+// 39c. Vault konfigurasi + step-up form (4 Des 2026, vault.js):
+// kunci ImgBB terenkripsi AES-256-GCM, migrasi dari plaintext,
+// step-up untuk POST konfigurasi, log metadata saja.
+// 39c.1 Tanpa step-up: POST /kendali/settings ditolak (403, halaman
+// challenge yang mempertahankan field asli) dan nilai lama tetap.
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'Judul Vault Uji', theme: 'terang' }, cookie);
+assert(r.status === 403, 'vault: settings tanpa step-up -> 403 challenge');
+t = await r.text();
+assert(t.includes('Verifikasi ulang') && t.includes('step_up_password') && t.includes('name="site_title"') && t.includes('value="Judul Vault Uji"'), 'vault: challenge mempertahankan field asli + minta kata sandi');
+assert(env.DB.settings.get('site_title') !== 'Judul Vault Uji', 'vault: tanpa step-up judul tidak berubah');
+// 39c.2 Kata sandi step-up salah -> 403 + pesan gagal, nilai tetap.
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'Judul Vault Uji', theme: 'terang', step_up_password: 'salah-salah-salah' }, cookie);
+assert(r.status === 403, 'vault: settings dengan kata sandi step-up salah -> 403');
+t = await r.text();
+assert(t.includes('kata sandi admin salah'), 'vault: kata sandi salah menampilkan pesan gagal');
+assert(env.DB.settings.get('site_title') !== 'Judul Vault Uji', 'vault: kata sandi salah, judul tetap');
+// 39c.3 Kata sandi benar -> 303, judul berubah, log tercatat (nama field
+// saja — tidak pernah nilainya).
+const vaultLogBefore = env.DB.adminConfigLog.length;
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'Judul Vault Uji', theme: 'terang', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303, 'vault: settings dengan step-up benar -> 303');
+assert(env.DB.settings.get('site_title') === 'Judul Vault Uji', 'vault: step-up benar, judul berubah');
+assert(env.DB.adminConfigLog.length === vaultLogBefore + 1, 'vault: log bertambah 1 sesudah simpan');
+const vaultLastLog = env.DB.adminConfigLog[env.DB.adminConfigLog.length - 1];
+assert(vaultLastLog.aksi === 'settings_save' && vaultLastLog.kunci === 'cms_settings' && vaultLastLog.detail.includes('site_title') && !vaultLastLog.detail.includes('Judul Vault Uji'), 'vault: log settings_save berisi nama field saja, tanpa nilai');
+// 39c.4 Token step-up dari /api/admin/step-up juga diterima (berlaku
+// 10 menit, mekanisme yang sama dengan SDE).
+r = await sdeCall('POST', '/api/admin/step-up', { password: 'test-admin-token' }, admH); jj = await r.json();
+assert(r.status === 200 && jj.ok && typeof jj.step_up_token === 'string', 'vault: step-up API menerbitkan token');
+r = await call('POST', '/kendali/plugins/toggle', { csrf, id: 'share', enabled: '1', step_up: jj.step_up_token }, cookie);
+assert(r.status === 303, 'vault: plugins/toggle dengan token step-up -> 303');
+r = await call('GET', '/post/post-uji'); t = await r.text();
+assert(t.includes('Bagikan:'), 'vault: plugin share aktif lagi sesudah toggle dengan token');
+// 39c.5 Panel Pengaturan menampilkan kartu Vault + kartu log.
+r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
+assert(t.includes('Vault konfigurasi') && t.includes('sudah diset') && t.includes('Log perubahan konfigurasi') && t.includes('settings_save'), 'vault: kartu Vault + kartu log tampil di Pengaturan');
+// 39c.6 Migrasi: kunci ImgBB plaintext (pra-migrasi) dipindah ke vault,
+// plaintext terhapus, kunci tetap bisa dibaca, log tercatat.
+env.DB.settings.set('imgbb_api_keys', JSON.stringify([{ k: 'plainkey123456789', ok: '', fail: '', fail_reason: '' }]));
+r = await call('POST', '/kendali/vault/migrate', { csrf, step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && (r.headers.get('location') || '').includes('vault-migrasi-selesai'), 'vault: migrasi plaintext -> 303 + notice selesai');
+assert(!env.DB.settings.has('imgbb_api_keys') && !env.DB.settings.has('imgbb_api_key'), 'vault: baris plaintext ImgBB terhapus sesudah migrasi');
+const vaultBlob = env.DB.settings.get('vault_enc_v1');
+assert(typeof vaultBlob === 'string' && vaultBlob.length > 40 && !vaultBlob.includes('plainkey123456789'), 'vault: blob vault_enc_v1 ada dan tidak berisi kunci mentah');
+r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
+assert(t.includes('Kunci 1') && !t.includes('plainkey123456789'), 'vault: kunci hasil migrasi tampil tersamar di Pengaturan');
+assert(env.DB.adminConfigLog[env.DB.adminConfigLog.length - 1].aksi === 'vault_migrate', 'vault: log vault_migrate tercatat');
+// 39c.7 Kunci baru masuk vault (bukan plaintext) + hapus kunci dari vault.
+r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'thirdimgbbkey345678', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303, 'vault: tambah kunci ImgBB dengan step-up -> 303');
+assert(!env.DB.settings.has('imgbb_api_keys'), 'vault: tambah kunci tidak menulis plaintext');
+assert(env.DB.adminConfigLog[env.DB.adminConfigLog.length - 1].aksi === 'imgbb_add', 'vault: log imgbb_add tercatat');
+r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
+assert(t.includes('Kunci 1') && t.includes('Kunci 2') && t.includes('Kunci 3') && !t.includes('thirdimgbbkey345678'), 'vault: 3 kunci di vault tampil tersamar');
+r = await call('POST', '/kendali/imgbb/delete', { csrf, index: '0', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303, 'vault: hapus kunci ImgBB dengan step-up -> 303');
+assert(env.DB.adminConfigLog[env.DB.adminConfigLog.length - 1].aksi === 'imgbb_delete', 'vault: log imgbb_delete tercatat');
+r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
+assert(t.includes('Kunci 1') && t.includes('Kunci 2') && !t.includes('Kunci 3'), 'vault: sesudah hapus tinggal 2 kunci');
+// 39c.8 Tanpa VAULT_MASTER_KEY, tambah kunci ditolak (jangan tulis
+// plaintext baru) dan migrasi ditolak — plaintext dibiarkan.
+const vaultSavedKey = env.VAULT_MASTER_KEY;
+env.VAULT_MASTER_KEY = '';
+env.DB.settings.set('imgbb_api_keys', JSON.stringify([{ k: 'plainkey999999999', ok: '', fail: '', fail_reason: '' }]));
+r = await call('POST', '/kendali/imgbb/add', { csrf, new_key: 'fourthimgbbkey901234', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && (r.headers.get('location') || '').includes('vault-belum-dikonfigurasi'), 'vault: tambah kunci tanpa VAULT_MASTER_KEY -> notice vault-belum-dikonfigurasi');
+assert(!JSON.stringify([...env.DB.settings.values()]).includes('fourthimgbbkey901234'), 'vault: kunci baru tidak tertulis di mana pun tanpa VAULT_MASTER_KEY');
+r = await call('POST', '/kendali/vault/migrate', { csrf, step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && (r.headers.get('location') || '').includes('vault-belum-dikonfigurasi'), 'vault: migrasi tanpa VAULT_MASTER_KEY -> notice vault-belum-dikonfigurasi');
+assert(env.DB.settings.has('imgbb_api_keys'), 'vault: tanpa VAULT_MASTER_KEY plaintext dibiarkan (tidak dihapus)');
+env.VAULT_MASTER_KEY = vaultSavedKey;
+env.DB.settings.delete('imgbb_api_keys');
+// 39c.9 Gagal tertutup: blob vault rusak/tidak bisa dibuka -> Pengaturan
+// tetap render (bukan 500) dengan pesan vault, upload-image -> 503.
+env.DB.settings.set('vault_enc_v1', 'blob-rusak-bukan-base64-valid');
+r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
+assert(r.status === 200 && t.includes('Vault tidak bisa dibuka'), 'vault: blob rusak, Pengaturan tetap 200 + pesan vault');
+r = await call('POST', '/kendali/upload-image', { csrf }, cookie); t = await r.text();
+assert(r.status === 503 && t.includes('Vault tidak bisa dibuka'), 'vault: blob rusak, upload-image -> 503 (bukan 500)');
+env.DB.settings.delete('vault_enc_v1');
+// 39c.10 Unit vault.js langsung: enkripsi-dekripsi round-trip, kunci
+// salah tidak bisa membuka, mask, fail-closed tanpa secret.
+const { vaultEncrypt, vaultDecrypt, vaultMask } = await import('./vault.js');
+const vaultBlobTest = await vaultEncrypt(env, JSON.stringify({ imgbb_api_keys: [{ k: 'unitkey123456789', ok: '', fail: '', fail_reason: '' }] }));
+assert(typeof vaultBlobTest === 'string' && vaultBlobTest.length > 40 && !vaultBlobTest.includes('unitkey123456789'), 'vault: enkripsi tidak berisi plaintext');
+assert(JSON.parse(await vaultDecrypt(env, vaultBlobTest)).imgbb_api_keys[0].k === 'unitkey123456789', 'vault: dekripsi round-trip kembali');
+const vaultEnvSalah = { ...env, VAULT_MASTER_KEY: 'kunci-lain-yang-salah' };
+let vaultGagalBuka = false;
+try { await vaultDecrypt(vaultEnvSalah, vaultBlobTest); } catch (e) { vaultGagalBuka = true; }
+assert(vaultGagalBuka, 'vault: kunci induk salah tidak bisa membuka blob');
+assert(vaultMask('testimgbbkey123456') === 'test****3456' && vaultMask('abc') === 'ab****', 'vault: mask 4 awal + 4 akhir');
+let vaultGagalTanpaSecret = false;
+try { await vaultEncrypt({ ...env, VAULT_MASTER_KEY: '' }, 'x'); } catch (e) { vaultGagalTanpaSecret = true; }
+assert(vaultGagalTanpaSecret, 'vault: tanpa VAULT_MASTER_KEY enkripsi gagal tertutup');
+// Kembalikan judul situs ke 'WorkerCMS' supaya tes sesudahnya tidak kena
+// judul uji.
+r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && env.DB.settings.get('site_title') === 'WorkerCMS', 'vault: judul situs dikembalikan ke WorkerCMS');
 // Stats per status + 24 jam terakhir
 r = await callJson('GET', '/api/admin/cerpen-submissions/stats', null, admH); jj = await r.json();
 assert(r.status === 200 && jj.ok && jj.total === 3 && jj.per_status.pending === 1 && jj.per_status.approved === 1 && jj.per_status.rejected === 1 && jj.per_status.applied === 0 && jj.last_24h === 3, 'cerpen-admin: stats per status + 24 jam');
