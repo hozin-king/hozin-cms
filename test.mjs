@@ -62,6 +62,9 @@ class MockDB {
       { id: 'sub-cccccccccccc', key_id: 'key-11111111', kind: 'komik', target_id: 'komik-99', title: 'Komik Uji Rejected', dedup_hash: 'h3', payload_json: '{"kind":"komik","id":"komik-99"}', status: 'rejected', created_at: nowT - 600 * 1000, reviewed_at: nowT - 500 * 1000, review_note: 'tidak lolos' },
     ];
     this.cerpenAdminAudit = [];
+    // SDE: kunci online Save Data Editor (sde-otak.js).
+    this.sdeKeys = [];
+    this.sdeLogs = [];
     // v67: fixture share link Cerpen (tabel cerpen_share_links + cerpen_share_opens)
     this.cerpenShareLinks = [];
     this.cerpenShareOpens = [];
@@ -219,6 +222,11 @@ class MockDB {
       if (n < a[2]) { this.rateLimits.set(a[0], { count: n + 1, window_start: a[1] }); return { changes: 1 }; }
       return { changes: 0 };
     }
+    // SDE: hitung gagal per kunci (kunci sementara) — baca counter bucket.
+    if (s.startsWith('SELECT count FROM cms_rate_limits WHERE key = ?')) { const cur = this.rateLimits.get(a[0]); return [{ count: cur ? cur.count : 0 }]; }
+    // SDE: hapus bucket gagal satu kunci (sukses validasi mereset kunci).
+    // HARUS sebelum cabang DELETE generik (prune) di bawah.
+    if (s.startsWith('DELETE FROM cms_rate_limits WHERE key = ?')) { const had = this.rateLimits.delete(a[0]); return { changes: had ? 1 : 0 }; }
     if (s.startsWith('DELETE FROM cms_rate_limits')) {
       const old = [...this.rateLimits.entries()].filter(([, v]) => String(v.window_start || '') < a[0]).sort((x, y) => x[0].localeCompare(y[0])).slice(0, a[1]);
       for (const [k] of old) this.rateLimits.delete(k);
@@ -458,6 +466,18 @@ class MockDB {
     if (s.startsWith('SELECT key_id FROM cerpen_api_keys WHERE key_hash = ?')) return this.cerpenApiKeys.filter(k => k.key_hash === a[0]);
     if (s.startsWith('SELECT key_id FROM cerpen_api_keys WHERE key_id = ?')) return this.cerpenApiKeys.filter(k => k.key_id === a[0]);
     if (s.startsWith('INSERT INTO cerpen_api_keys')) { this.cerpenApiKeys.push({ key_id: a[0], key_hash: a[1], name: a[2], created_at: a[3], revoked: 0, daily_limit: a[4] }); return []; }
+    // SDE: kunci online Save Data Editor (sde-otak.js).
+    if (s.startsWith('INSERT INTO sde_keys')) { this.sdeKeys.push({ id: a[0], key_hash: a[1], label: a[2], status: 'active', mode: a[3], max_devices: a[4], devices_json: '[]', expires_at: a[5], created_at: a[6], updated_at: a[7] }); return []; }
+    if (s.startsWith('SELECT id, key_hash, label, status, mode, max_devices, devices_json, expires_at, created_at FROM sde_keys WHERE key_hash = ?')) return this.sdeKeys.filter(k => k.key_hash === a[0]);
+    if (s.startsWith('SELECT id, key_hash, label, status, mode, max_devices, devices_json, expires_at, created_at FROM sde_keys ORDER BY created_at DESC')) return [...this.sdeKeys].sort((x, y) => y.created_at - x.created_at);
+    if (s.startsWith('SELECT id FROM sde_keys WHERE id = ?')) return this.sdeKeys.filter(k => k.id === a[0]).map(k => ({ id: k.id }));
+    if (s.startsWith('SELECT expires_at FROM sde_keys WHERE id = ?')) return this.sdeKeys.filter(k => k.id === a[0]).map(k => ({ expires_at: k.expires_at }));
+    if (s.startsWith('SELECT devices_json FROM sde_keys WHERE id = ?')) return this.sdeKeys.filter(k => k.id === a[0]).map(k => ({ devices_json: k.devices_json }));
+    if (s.startsWith('UPDATE sde_keys SET devices_json = ?')) { const k = this.sdeKeys.find(x => x.id === a[2] && x.devices_json === a[3]); if (k) { k.devices_json = a[0]; k.updated_at = a[1]; return { changes: 1 }; } return { changes: 0 }; }
+    if (s.startsWith('UPDATE sde_keys SET expires_at = ?')) { const k = this.sdeKeys.find(x => x.id === a[2]); if (k) { k.expires_at = a[0]; k.updated_at = a[1]; } return []; }
+    if (s.startsWith('UPDATE sde_keys SET status = ?')) { const k = this.sdeKeys.find(x => x.id === a[2]); if (k) { k.status = a[0]; k.updated_at = a[1]; } return []; }
+    if (s.startsWith('INSERT INTO sde_logs')) { this.sdeLogs.push({ ts: a[0], key_id: a[1], hasil: a[2] }); return []; }
+    if (s.startsWith('SELECT ts, key_id, hasil FROM sde_logs ORDER BY ts DESC LIMIT ?')) return [...this.sdeLogs].sort((x, y) => y.ts - x.ts).slice(0, a[0]);
     if (s.startsWith('INSERT INTO md_backup_keys')) { this.mdBackupKeys.push({ key_id: a[0], key_hash: a[1], name: a[2], created_at: a[3], revoked: 0, daily_limit: a[4] }); return []; }
     if (s.startsWith('UPDATE cerpen_api_keys SET daily_limit = ?')) { const k = this.cerpenApiKeys.find(x => x.key_id === a[1]); if (k) k.daily_limit = a[0]; return []; }
     if (s.startsWith('UPDATE cerpen_api_keys SET revoked = ?')) { const k = this.cerpenApiKeys.find(x => x.key_id === a[1]); if (k) k.revoked = a[0]; return []; }
@@ -2607,6 +2627,89 @@ r = await callJson('POST', '/api/admin/cerpen-keys/' + newKeyId + '/limit', { da
 // Hapus key (submission lama tetap tersimpan — dicek lewat stats sesudahnya)
 r = await callJson('DELETE', '/api/admin/cerpen-keys/' + newKeyId, null, admH); assert(r.status === 200, 'cerpen-admin: hapus key');
 r = await callJson('DELETE', '/api/admin/cerpen-keys/' + newKeyId, null, admH); assert(r.status === 404, 'cerpen-admin: hapus key yang sudah hilang -> 404');
+// 39b. Sistem kunci online Save Data Editor (4 Des 2026, sde-otak.js):
+// POST /sde-otak + /api/admin/sde-keys + step-up + panel /kendali/sde-kunci.
+// KUNCI OTAK pengganti untuk tes (nilai asli masuk lewat Worker Secret
+// SDE_BRAIN_KEY saat integrasi — tidak pernah di kode).
+env.SDE_BRAIN_KEY = 'c2RlLW90YWstcGxhY2Vob2xkZXItYmFzZTY0';
+async function sdeCall(method, path, obj, headers = {}) {
+  const h = { 'content-type': 'application/json', ...headers };
+  const req = new Request(base + path, { method, headers: h, body: obj === null ? undefined : JSON.stringify(obj) });
+  return worker.fetch(req, env);
+}
+// Validasi: body tidak lengkap -> 400 INVALID_REQUEST.
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: '', id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 400 && jj.code === 'INVALID_REQUEST', 'sde: body tidak lengkap -> 400 INVALID_REQUEST');
+// Kunci salah -> KEY_INVALID 403 + header no-store.
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: 'SDE-XXXX-XXXX-XXXX-XXXX', id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 403 && jj.code === 'KEY_INVALID' && r.headers.get('cache-control') === 'no-store', 'sde: kunci salah -> 403 KEY_INVALID + no-store');
+// 5x salah = batas -> percobaan ke-6 RATE_LIMITED 429 (kunci sementara).
+for (let i = 0; i < 4; i++) await sdeCall('POST', '/sde-otak', { kunci_pribadi: 'SDE-XXXX-XXXX-XXXX-XXXX', id_perangkat: 'dev-a' });
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: 'SDE-XXXX-XXXX-XXXX-XXXX', id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 429 && jj.code === 'RATE_LIMITED', 'sde: 6x salah beruntun -> 429 RATE_LIMITED');
+// Admin: daftar tanpa auth -> 404; dengan auth tanpa CSRF -> 403.
+r = await sdeCall('GET', '/api/admin/sde-keys', null, {}); assert(r.status === 404, 'sde: daftar kunci tanpa auth -> 404');
+r = await sdeCall('GET', '/api/admin/sde-keys', null, { cookie }); assert(r.status === 403, 'sde: daftar kunci tanpa CSRF -> 403');
+// Mutasi tanpa step-up -> 403 STEP_UP_REQUIRED (sesi saja tidak cukup).
+r = await sdeCall('POST', '/api/admin/sde-keys', { label: 'uji', mode: 'device_bound' }, admH); jj = await r.json();
+assert(r.status === 403 && jj.code === 'STEP_UP_REQUIRED', 'sde: buat kunci tanpa step-up -> 403 STEP_UP_REQUIRED');
+// Step-up: kata sandi salah -> 403 generik; benar -> 200 + token 10 menit.
+r = await sdeCall('POST', '/api/admin/step-up', { password: 'salah' }, admH); assert(r.status === 403, 'sde: step-up kata sandi salah -> 403');
+r = await sdeCall('POST', '/api/admin/step-up', { password: 'test-admin-token' }, admH); jj = await r.json();
+assert(r.status === 200 && jj.ok && typeof jj.step_up_token === 'string' && jj.expires_in === 600, 'sde: step-up kata sandi benar -> 200 + token');
+const sdeH = { cookie, 'x-csrf': csrf39, 'x-step-up': jj.step_up_token };
+// Buat kunci device_bound -> 201, kunci pribadi tampil SEKALI, hash yang
+// disimpan cocok dengan SHA-256 kunci itu (plaintext tidak tersimpan).
+r = await sdeCall('POST', '/api/admin/sde-keys', { label: 'kunci-uji', mode: 'device_bound', expires_days: 30 }, sdeH); jj = await r.json();
+assert(r.status === 201 && jj.ok && /^SDE-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(jj.kunci_pribadi) && /^sde-[0-9a-f]{8}$/.test(jj.key.id), 'sde: buat kunci device_bound -> 201 + kunci tampil sekali');
+const sdeKeyId = jj.key.id;
+const sdePersonal = jj.kunci_pribadi;
+const sdeHash = await sha256Hex(sdePersonal);
+assert(env.DB.sdeKeys.find(k => k.id === sdeKeyId).key_hash === sdeHash && !JSON.stringify(env.DB.sdeKeys).includes(sdePersonal), 'sde: yang disimpan hash SHA-256, plaintext tidak ada di D1');
+// Validasi sukses perangkat pertama -> 200 + KUNCI OTAK pengganti + segel 24 jam.
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdePersonal, id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 200 && jj.ok && jj.kunci_otak === env.SDE_BRAIN_KEY && jj.segel_berlaku_detik === 86400 && jj.kunci_id === sdeKeyId, 'sde: validasi sukses -> 200 + kunci otak pengganti + segel 86400');
+// Perangkat kedua pada device_bound -> DEVICE_BOUND_OTHER.
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdePersonal, id_perangkat: 'dev-b' }); jj = await r.json();
+assert(r.status === 403 && jj.code === 'DEVICE_BOUND_OTHER', 'sde: device_bound perangkat kedua -> 403 DEVICE_BOUND_OTHER');
+// Perangkat pertama tetap bisa (sudah terikat, bukan klaim baru).
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdePersonal, id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 200 && jj.ok, 'sde: device_bound perangkat pertama tetap bisa');
+// Cabut -> validasi jadi KEY_REVOKED.
+r = await sdeCall('POST', '/api/admin/sde-keys/' + sdeKeyId + '/revoke', {}, sdeH); jj = await r.json();
+assert(r.status === 200 && jj.status === 'revoked', 'sde: cabut kunci -> 200');
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdePersonal, id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 403 && jj.code === 'KEY_REVOKED', 'sde: kunci dicabut -> 403 KEY_REVOKED');
+// Lepas cabut -> aktif lagi, lalu perpanjang 30 hari dari masa berlaku lama.
+r = await sdeCall('POST', '/api/admin/sde-keys/' + sdeKeyId + '/unban', {}, sdeH); jj = await r.json();
+assert(r.status === 200 && jj.status === 'active', 'sde: lepas cabut -> 200 aktif');
+r = await sdeCall('POST', '/api/admin/sde-keys/' + sdeKeyId + '/extend', { days: 30 }, sdeH); jj = await r.json();
+assert(r.status === 200 && jj.expires_at > Date.now(), 'sde: perpanjang kunci -> 200 + expires_at maju');
+// Kunci kedaluwarsa -> KEY_EXPIRED (buat kunci lalu set expires_at ke masa lalu).
+r = await sdeCall('POST', '/api/admin/sde-keys', { label: 'kunci-kedaluwarsa', mode: 'device_bound', expires_days: 1 }, sdeH); jj = await r.json();
+const sdeExpPersonal = jj.kunci_pribadi;
+const sdeExpKey = env.DB.sdeKeys.find(k => k.id === jj.key.id);
+sdeExpKey.expires_at = Date.now() - 1000;
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdeExpPersonal, id_perangkat: 'dev-a' }); jj = await r.json();
+assert(r.status === 403 && jj.code === 'KEY_EXPIRED', 'sde: kunci kedaluwarsa -> 403 KEY_EXPIRED');
+// multi_device maks 2: dua perangkat sukses, ketiga ditolak.
+r = await sdeCall('POST', '/api/admin/sde-keys', { label: 'kunci-multi', mode: 'multi_device', max_devices: 2 }, sdeH); jj = await r.json();
+const sdeMultiPersonal = jj.kunci_pribadi;
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdeMultiPersonal, id_perangkat: 'dev-a' }); assert(r.status === 200, 'sde: multi_device perangkat 1 -> 200');
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdeMultiPersonal, id_perangkat: 'dev-b' }); assert(r.status === 200, 'sde: multi_device perangkat 2 -> 200');
+r = await sdeCall('POST', '/sde-otak', { kunci_pribadi: sdeMultiPersonal, id_perangkat: 'dev-c' }); jj = await r.json();
+assert(r.status === 403 && jj.code === 'DEVICE_BOUND_OTHER', 'sde: multi_device perangkat 3 (melebihi maks) -> 403 DEVICE_BOUND_OTHER');
+// Daftar kunci tidak memuat hash; log tercatat (metadata saja).
+r = await sdeCall('GET', '/api/admin/sde-keys', null, admH); jj = await r.json();
+assert(r.status === 200 && jj.keys.length === 3 && !jj.keys.some(k => 'key_hash' in k), 'sde: daftar kunci tampil tanpa hash');
+r = await sdeCall('GET', '/api/admin/sde-keys/logs?limit=50', null, admH); jj = await r.json();
+assert(r.status === 200 && jj.logs.some(l => l.hasil === 'ok') && jj.logs.some(l => l.hasil === 'KEY_REVOKED') && !JSON.stringify(jj.logs).includes(sdePersonal), 'sde: log berisi metadata saja, tanpa nilai kunci');
+// Panel /kendali/sde-kunci render sebagai admin (200, ada form buat kunci
+// + nav), tanpa admin -> 404.
+r = await call('GET', '/kendali/sde-kunci', null, cookie); t = await r.text();
+assert(r.status === 200 && t.includes('Kunci SDE') && t.includes('sde-create-form') && t.includes('sde-keys-body'), 'sde: panel /kendali/sde-kunci render sebagai admin');
+r = await call('GET', '/kendali/sde-kunci'); t = await r.text();
+assert(r.status === 404 && t.includes('Tidak ditemukan'), 'sde: panel tanpa admin -> 404');
 // Stats per status + 24 jam terakhir
 r = await callJson('GET', '/api/admin/cerpen-submissions/stats', null, admH); jj = await r.json();
 assert(r.status === 200 && jj.ok && jj.total === 3 && jj.per_status.pending === 1 && jj.per_status.approved === 1 && jj.per_status.rejected === 1 && jj.per_status.applied === 0 && jj.last_24h === 3, 'cerpen-admin: stats per status + 24 jam');
