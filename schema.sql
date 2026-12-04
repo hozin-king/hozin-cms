@@ -160,3 +160,12 @@ CREATE TABLE IF NOT EXISTS cerpen_behavior_profiles (owner_key TEXT PRIMARY KEY,
 -- Rebind HANYA manual di D1. Seed: hozinking (u-mwf1z8n0).
 CREATE TABLE IF NOT EXISTS cerpen_admins (user_id TEXT PRIMARY KEY, fingerprint_hash TEXT NOT NULL DEFAULT '', bound_at INTEGER, note TEXT NOT NULL DEFAULT '');
 INSERT OR IGNORE INTO cerpen_admins (user_id, fingerprint_hash, bound_at, note) VALUES ('u-mwf1z8n0', '', NULL, 'hozinking — god-mode admin');
+-- Sistem kunci online Save Data Editor (4 Des 2026, sde-otak.js).
+-- sde_keys: kunci pribadi HANYA sebagai hash SHA-256 (key_hash); plaintext
+-- 'SDE-XXXX-...' ditampilkan sekali saat dibuat, lalu tidak pernah disimpan.
+-- devices_json = id perangkat yang mengklaim. sde_logs: HANYA metadata
+-- (waktu, id kunci, hasil) — tidak pernah nilai kunci, token, atau IP.
+CREATE TABLE IF NOT EXISTS sde_keys (id TEXT PRIMARY KEY, key_hash TEXT UNIQUE NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', mode TEXT NOT NULL DEFAULT 'device_bound', max_devices INTEGER, devices_json TEXT NOT NULL DEFAULT '[]', expires_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sde_keys_hash ON sde_keys(key_hash);
+CREATE TABLE IF NOT EXISTS sde_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key_id TEXT NOT NULL DEFAULT '', hasil TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_sde_logs_ts ON sde_logs(ts);
