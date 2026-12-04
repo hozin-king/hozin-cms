@@ -35,6 +35,7 @@ import { handleSocialApi, handleSocialAdminApi, handleBookmarksApi, renderSocial
 import { resolveCerpenRelease, enforceCerpenAppGate, CERPEN_MIN_VERSION } from './cerpen-gate.js';
 import { handleCerpenTrackApi, handleCerpenTrackAdmin, renderCerpenTrackPanel, enforceCerpenApiKeyIfPresent } from './cerpen-admin.js';
 import { handleSdeValidate, handleSdeAdmin, handleStepUp, renderSdePanel } from './sde-otak.js';
+import { vaultAvailable, getVaultImgbbKeys, getPlainImgbbKeys, deletePlainImgbbKeys, setVaultValue, getVaultStatus, migrateImgbbToVault, logAdminConfig, getAdminConfigLog, verifyStepUpForm, stepUpChallengePage } from './vault.js';
 import { handleDlRedirect, tryDlRedirect, renderDlPanel, handleDlCreate, handleDlToggle, DL_HOST, DL_WORKERS_DEV_HOST } from './dl.js';
 import { handleHubApi, renderHubPanel, renderRoomPanel } from './hub.js';
 export { resetCerpenReleaseCacheForTest } from './cerpen-gate.js';
@@ -391,6 +392,10 @@ const ADMIN_NOTICES = {
   'akun-dihapus': 'Akun komentator dihapus.',
   'kunci-ditambah': 'Kunci ImgBB ditambah.',
   'kunci-dihapus': 'Kunci ImgBB dihapus.',
+  'vault-belum-dikonfigurasi': 'Vault belum dikonfigurasi — set secret VAULT_MASTER_KEY di Cloudflare dulu, baru kunci bisa ditambah atau dipindah.',
+  'vault-migrasi-selesai': 'Kunci ImgBB dipindah ke vault terenkripsi.',
+  'tidak-ada-yang-dimigrasi': 'Tidak ada kunci ImgBB plaintext yang perlu dimigrasi.',
+  'vault-tidak-bisa-dibuka': 'Vault tidak bisa dibuka — periksa secret VAULT_MASTER_KEY di Cloudflare.',
   'event-disimpan': 'Event PC Builder disimpan.',
   'sesi-dicabut': 'Sesi dicabut.',
   'backup-dibuat': 'Backup dibuat — lihat riwayat di bawah.',
@@ -402,7 +407,7 @@ const ADMIN_NOTICES = {
 };
 // Slug notice yang menandai KEGAGALAN (bukan keberhasilan): tampil dengan
 // label "Gagal:" + garis merah, bukan "Berhasil:".
-const ADMIN_NOTICE_ERRORS = new Set(['cerpen-config-tidak-valid', 'adsense-tidak-valid', 'link-gagal']);
+const ADMIN_NOTICE_ERRORS = new Set(['cerpen-config-tidak-valid', 'adsense-tidak-valid', 'link-gagal', 'vault-belum-dikonfigurasi', 'tidak-ada-yang-dimigrasi', 'vault-tidak-bisa-dibuka']);
 function noticeHtml(url) {
   const slug = url.searchParams.get('notice') || '';
   const msg = ADMIN_NOTICES[slug];
@@ -440,24 +445,35 @@ const ADMIN_EMAIL = 'muchammadhozin@gmail.com';
 // terakhir dengan kunci itu berhasil, merah = gagal terakhir, abu = belum
 // pernah dicoba. Upload memilih kunci secara acak, kalau gagal otomatis
 // coba kunci lain, jadi satu kunci mati tidak langsung menggagalkan upload.
+// Vault (4 Des 2026, vault.js): kunci dibaca dari blob terenkripsi
+// 'vault_enc_v1' dulu; bila belum ada blob, baca plaintext pra-migrasi.
+// Bila blob ADA tapi tidak bisa dibuka (VAULT_MASTER_KEY belum/salah
+// diset), gagal tertutup — TIDAK jatuh ke plaintext yang sudah dihapus.
 async function getImgbbKeys(env) {
-  const raw = await getSetting(env, 'imgbb_api_keys', '');
-  if (raw) {
-    try {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) return arr.filter(e => e && typeof e.k === 'string' && e.k);
-    } catch (e) {}
-  }
-  const old = await getSetting(env, 'imgbb_api_key', '');
-  return old ? [{ k: old, ok: '', fail: '', fail_reason: '' }] : [];
+  const fromVault = await getVaultImgbbKeys(env);
+  if (fromVault !== null) return fromVault;
+  return getPlainImgbbKeys(env);
 }
 async function saveImgbbKeys(env, arr) {
+  if (vaultAvailable(env)) {
+    await setVaultValue(env, 'imgbb_api_keys', arr);
+    // Bila sebelumnya masih ada baris plaintext, hapus — sesudah tulis
+    // vault, plaintext tidak boleh tertinggal.
+    await deletePlainImgbbKeys(env);
+    return;
+  }
   await env.DB.prepare(`INSERT OR REPLACE INTO cms_settings (key, value) VALUES ('imgbb_api_keys', ?)`).bind(JSON.stringify(arr)).run();
 }
 function maskKey(k) {
   const t = String(k || '');
   if (t.length <= 8) return t.slice(0, 2) + '****';
   return t.slice(0, 4) + '****' + t.slice(-4);
+}
+// Format milidetik Unix -> 'YYYY-MM-DD HH:MM' WIB (dipakai kartu log).
+function wibShort(ms) {
+  const n = Number(ms || 0);
+  if (!n) return '—';
+  return new Date(n + 7 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 16);
 }
 // 11 Nov 2026 (performa): opsi renderPage dari peta pengaturan yang
 // sudah diambil SEKALI (getAllSettings) — supaya renderPage tidak
@@ -5850,7 +5866,7 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
           getSetting(env, 'site_title', 'WorkerCMS'),
           getSetting(env, 'theme', 'terang'),
           getSetting(env, 'navbar', 'modern'),
-          getImgbbKeys(env).then(a => a.length),
+          (async () => { try { return (await getImgbbKeys(env)).length; } catch (e) { return 0; } })(),
           getSetting(env, 'adsense_client', ''),
           env.DB.prepare(`SELECT * FROM cms_users ORDER BY created_at DESC`).all(),
           env.DB.prepare(`SELECT * FROM cms_posts ORDER BY created_at DESC`).all(),
@@ -5989,6 +6005,7 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
       }
       if (path === '/kendali/settings') {
         const envTitle = envSiteTitle(env);
+        let imgbbLoadError = '';
         const [themeId, siteTitleDb, siteAvatar, adImage, adLink, adText, adsenseClient, imgbbKeys, autoReplyEnabled, navbarId, donateUrl, cerpenConfigRaw] = await Promise.all([
           getSetting(env, 'theme', 'terang'),
           envTitle ? Promise.resolve('') : getSetting(env, 'site_title', 'WorkerCMS'),
@@ -5997,11 +6014,15 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
           getSetting(env, 'ad_link', ''),
           getSetting(env, 'ad_text', ''),
           getSetting(env, 'adsense_client', ''),
-          getImgbbKeys(env),
+          (async () => { try { return await getImgbbKeys(env); } catch (e) { imgbbLoadError = String(e && e.message ? e.message : e); return []; } })(),
           getSetting(env, 'auto_reply_enabled', '0'),
           getSetting(env, 'navbar', 'modern'),
           getSetting(env, 'donate_url', ''),
           getSetting(env, 'cerpen_config', ''),
+        ]);
+        const [vaultStatus, configLog] = await Promise.all([
+          getVaultStatus(env),
+          getAdminConfigLog(env, 50),
         ]);
         const cerpenConfigText = cerpenConfigRaw || JSON.stringify(CERPEN_CONFIG_DEFAULT, null, 2);
         // Editor visual: parse dari teks yang sama dengan textarea; bila
@@ -6010,7 +6031,13 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
         const cerpenConfigEditor = cerpenCfgParsed ? cerpenEditorHtml(cerpenCfgParsed) : '';
         const siteTitle = envTitle || siteTitleDb;
         const themeOptions = Object.entries(themes).map(([id, t]) => `<option value="${id}" ${id === themeId ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
-        const content = `<h2>Pengaturan</h2>${nav}${noticeHtml(url)}<div class="card">${envTitle ? '<p>Judul yang tampil saat ini diatur dari variabel Worker (SITE_TITLE), bukan dari kolom ini — mengubah kolom ini tidak akan mengubah header sampai variabel itu dihapus.</p>' : ''}<form method="post" action="/kendali/settings">${csrfField}<label>Judul situs</label><input name="site_title" value="${esc(siteTitle)}"><label>Tema</label><select name="theme">${themeOptions}</select><label>Navbar</label><select name="navbar">${navbarOptionsHtml(navbarId)}</select><label>Foto profil situs (link gambar https://…, kosong = tidak tampil)</label><input name="site_avatar" value="${esc(siteAvatar)}" placeholder="https://…"><label>Iklan: gambar banner (link https://…, kosong = iklan tidak tampil)</label><input name="ad_image" value="${esc(adImage)}" placeholder="https://…"><label>Iklan: link tujuan (https://…)</label><input name="ad_link" value="${esc(adLink)}" placeholder="https://…"><label>Iklan: teks (opsional)</label><input name="ad_text" value="${esc(adText)}"><h4>AdSense</h4><p>Status: <b>${adsenseClient ? 'Aktif' : 'Mati'}</b>${adsenseClient ? ' — script + meta verifikasi tampil di semua halaman publik, ads.txt aktif.' : ' — isi ID di bawah untuk mengaktifkan.'}</p><label>AdSense</label><input name="adsense_client" value="${esc(adsenseClient)}" placeholder="ca-pub-… atau tempel script AdSense lengkap"><p>Isi ID penayang (ca-pub-…) atau tempel script AdSense lengkap — ID diekstrak otomatis. Kosongkan untuk mematikan. Sekali simpan, script + meta verifikasi tampil di semua halaman publik dan ads.txt aktif.</p><h4>Donasi (halaman /bio)</h4><p>Link donasi tampil sebagai tombol "Donasi sekarang" di halaman /bio. Kosongkan untuk kembali ke tombol "Link donasi segera hadir".</p><label>Link donasi (Saweria — https://saweria.co/…)</label><input name="donate_url" value="${esc(donateUrl)}" placeholder="https://saweria.co/hozin"><h4>Balasan Otomatis Komentar (model teks Dahono gratis)</h4><p>Kalau aktif, saat admin menyetujui komentar komentator, Worker meminta balasan singkat ke Dahono lalu menyimpannya sebagai balasan atas nama “Balasan Otomatis” (1 balasan per komentar, tidak membalas balasan bot). Kunci Dahono WAJIB secret Worker <code>DAHONO_API_KEY</code> — bukan kolom ini, dan tidak pernah ditulis di repo. Status secret: <b>${env.DAHONO_API_KEY ? 'sudah diset' : 'belum diset — balasan tidak akan terkirim sampai secret diset'}</b>.</p><label><input type="checkbox" name="auto_reply" value="1" ${autoReplyEnabled === '1' ? 'checked' : ''}> Aktifkan balasan otomatis</label><h4>Remote Config — Cerpen Hozin</h4><p>Atur di bawah tanpa edit JSON — tiap tab bisa diganti labelnya, disembunyikan, atau dipindah naik/turun; banner dan warna aksen diisi langsung. JSON mentah tetap yang tersimpan (kolom di bawah, disembunyikan bila editor jalan). JSON tidak valid tidak akan disimpan.</p>${cerpenConfigEditor}<label>Remote config Cerpen (JSON)</label><textarea id="cerpen_config" name="cerpen_config" rows="16" spellcheck="false">${esc(cerpenConfigText)}</textarea><button type="submit">Simpan Pengaturan</button></form></div><div class="card"><h3>Upload Gambar via ImgBB — banyak kunci</h3><p>Upload memilih satu kunci secara acak, kalau gagal otomatis coba kunci lain. Status di bawah dari upload terakhir, bukan ping live: 🟢 = upload terakhir berhasil, 🔴 = gagal terakhir, ⚪ = belum pernah dicoba. Kunci tidak pernah tampil penuh, hanya 4 karakter awal + akhir.</p>${imgbbKeys.length ? imgbbKeys.map((e, i) => `<p>${keyDot(e)} Kunci ${i + 1}: ${esc(maskKey(e.k))}${e.ok ? ` · terakhir berhasil ${esc(String(e.ok).slice(0, 16))}` : ''}${e.fail ? ` · terakhir gagal ${esc(String(e.fail).slice(0, 16))}${e.fail_reason ? ` (${esc(e.fail_reason)})` : ''}` : ''} <form method="post" action="/kendali/imgbb/delete" style="display:inline">${csrfField}<input type="hidden" name="index" value="${i}"><button type="submit">Hapus</button></form></p>`).join('') : '<p>Belum ada kunci ImgBB.</p>'}<form method="post" action="/kendali/imgbb/add">${csrfField}<label>Tambah kunci API ImgBB baru (dari imgbb.com, menu API)</label><input type="password" name="new_key" autocomplete="new-password" placeholder="tempel kunci baru di sini"><button type="submit">Tambah Kunci</button></form></div>`;
+        // Kartu Vault + kartu log (vault, 4 Des 2026). vaultStatus.error
+        // muncul bila blob vault ada tapi tidak bisa dibuka (secret belum
+        // diset / salah); imgbbLoadError menutupi kasus yang sama dari
+        // pemuatan kunci di atas.
+        const vaultCard = `<div class="card"><h3>Vault konfigurasi (berkas otak)</h3>${(vaultStatus.error || imgbbLoadError) ? `<p style="color:#dc2626;font-weight:700">Vault tidak bisa dibuka: ${esc(vaultStatus.error || imgbbLoadError)} — periksa secret VAULT_MASTER_KEY di Cloudflare.</p>` : ''}<p>Status secret <code>VAULT_MASTER_KEY</code>: <b>${vaultStatus.available ? 'sudah diset' : 'BELUM diset'}</b> · Kunci ImgBB: <b>${vaultStatus.location === 'vault' ? 'di vault terenkripsi (' + vaultStatus.count + ')' : vaultStatus.location === 'plain' ? 'masih plaintext di D1 (' + vaultStatus.count + ')' : vaultStatus.location === 'error' ? 'tidak bisa dibaca' : 'belum ada'}</b></p>${vaultStatus.location === 'plain' ? `<p>Kunci masih tersimpan apa adanya di D1. Pindahkan ke vault (terenkripsi AES-256-GCM) — perlu verifikasi ulang.</p><form method="post" action="/kendali/vault/migrate">${csrfField}<button type="submit">Pindah ke Vault</button></form>` : ''}${!vaultStatus.available ? '<p>Set secret <code>VAULT_MASTER_KEY</code> (32 byte acak, base64) di Cloudflare dulu — tanpa itu kunci baru tidak bisa ditambah dan migrasi tidak bisa jalan.</p>' : ''}<p style="font-size:13px;opacity:.7">Blob vault ikut ter-backup karena isinya terenkripsi; kunci pembukanya tetap di Worker Secret, bukan di backup.</p></div>`;
+        const logCard = `<div class="card"><h3>Log perubahan konfigurasi</h3><p style="font-size:13px;opacity:.7">Hanya metadata (waktu, aksi, nama kunci) — tidak pernah nilai rahasia.</p>${configLog.length ? `<table><thead><tr><th>Waktu (WIB)</th><th>Aksi</th><th>Kunci</th><th>Detail</th></tr></thead><tbody>${configLog.map(l => `<tr><td>${esc(wibShort(l.ts))}</td><td>${esc(l.aksi)}</td><td>${esc(l.kunci)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</tbody></table>` : '<p>Belum ada perubahan tercatat.</p>'}</div>`;
+        const content = `<h2>Pengaturan</h2>${nav}${noticeHtml(url)}<div class="card">${envTitle ? '<p>Judul yang tampil saat ini diatur dari variabel Worker (SITE_TITLE), bukan dari kolom ini — mengubah kolom ini tidak akan mengubah header sampai variabel itu dihapus.</p>' : ''}<form method="post" action="/kendali/settings">${csrfField}<label>Judul situs</label><input name="site_title" value="${esc(siteTitle)}"><label>Tema</label><select name="theme">${themeOptions}</select><label>Navbar</label><select name="navbar">${navbarOptionsHtml(navbarId)}</select><label>Foto profil situs (link gambar https://…, kosong = tidak tampil)</label><input name="site_avatar" value="${esc(siteAvatar)}" placeholder="https://…"><label>Iklan: gambar banner (link https://…, kosong = iklan tidak tampil)</label><input name="ad_image" value="${esc(adImage)}" placeholder="https://…"><label>Iklan: link tujuan (https://…)</label><input name="ad_link" value="${esc(adLink)}" placeholder="https://…"><label>Iklan: teks (opsional)</label><input name="ad_text" value="${esc(adText)}"><h4>AdSense</h4><p>Status: <b>${adsenseClient ? 'Aktif' : 'Mati'}</b>${adsenseClient ? ' — script + meta verifikasi tampil di semua halaman publik, ads.txt aktif.' : ' — isi ID di bawah untuk mengaktifkan.'}</p><label>AdSense</label><input name="adsense_client" value="${esc(adsenseClient)}" placeholder="ca-pub-… atau tempel script AdSense lengkap"><p>Isi ID penayang (ca-pub-…) atau tempel script AdSense lengkap — ID diekstrak otomatis. Kosongkan untuk mematikan. Sekali simpan, script + meta verifikasi tampil di semua halaman publik dan ads.txt aktif.</p><h4>Donasi (halaman /bio)</h4><p>Link donasi tampil sebagai tombol "Donasi sekarang" di halaman /bio. Kosongkan untuk kembali ke tombol "Link donasi segera hadir".</p><label>Link donasi (Saweria — https://saweria.co/…)</label><input name="donate_url" value="${esc(donateUrl)}" placeholder="https://saweria.co/hozin"><h4>Balasan Otomatis Komentar (model teks Dahono gratis)</h4><p>Kalau aktif, saat admin menyetujui komentar komentator, Worker meminta balasan singkat ke Dahono lalu menyimpannya sebagai balasan atas nama “Balasan Otomatis” (1 balasan per komentar, tidak membalas balasan bot). Kunci Dahono WAJIB secret Worker <code>DAHONO_API_KEY</code> — bukan kolom ini, dan tidak pernah ditulis di repo. Status secret: <b>${env.DAHONO_API_KEY ? 'sudah diset' : 'belum diset — balasan tidak akan terkirim sampai secret diset'}</b>.</p><label><input type="checkbox" name="auto_reply" value="1" ${autoReplyEnabled === '1' ? 'checked' : ''}> Aktifkan balasan otomatis</label><h4>Remote Config — Cerpen Hozin</h4><p>Atur di bawah tanpa edit JSON — tiap tab bisa diganti labelnya, disembunyikan, atau dipindah naik/turun; banner dan warna aksen diisi langsung. JSON mentah tetap yang tersimpan (kolom di bawah, disembunyikan bila editor jalan). JSON tidak valid tidak akan disimpan.</p>${cerpenConfigEditor}<label>Remote config Cerpen (JSON)</label><textarea id="cerpen_config" name="cerpen_config" rows="16" spellcheck="false">${esc(cerpenConfigText)}</textarea><button type="submit">Simpan Pengaturan</button></form></div><div class="card"><h3>Upload Gambar via ImgBB — banyak kunci</h3><p>Upload memilih satu kunci secara acak, kalau gagal otomatis coba kunci lain. Status di bawah dari upload terakhir, bukan ping live: 🟢 = upload terakhir berhasil, 🔴 = gagal terakhir, ⚪ = belum pernah dicoba. Kunci tidak pernah tampil penuh, hanya 4 karakter awal + akhir.</p>${imgbbKeys.length ? imgbbKeys.map((e, i) => `<p>${keyDot(e)} Kunci ${i + 1}: ${esc(maskKey(e.k))}${e.ok ? ` · terakhir berhasil ${esc(String(e.ok).slice(0, 16))}` : ''}${e.fail ? ` · terakhir gagal ${esc(String(e.fail).slice(0, 16))}${e.fail_reason ? ` (${esc(e.fail_reason)})` : ''}` : ''} <form method="post" action="/kendali/imgbb/delete" style="display:inline">${csrfField}<input type="hidden" name="index" value="${i}"><button type="submit">Hapus</button></form></p>`).join('') : '<p>Belum ada kunci ImgBB.</p>'}<form method="post" action="/kendali/imgbb/add">${csrfField}<label>Tambah kunci API ImgBB baru (dari imgbb.com, menu API)</label><input type="password" name="new_key" autocomplete="new-password" placeholder="tempel kunci baru di sini"><button type="submit">Tambah Kunci</button></form></div>${vaultCard}${logCard}`;
         return html(await renderPage(env, 'Pengaturan', content, { siteTitle, themeId }));
       }
       if (path === '/kendali/sessions') {
@@ -6058,6 +6085,18 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
       if (!safeEqualHex(String(form.get('csrf') || ''), await csrfToken(env))) {
         return html(await renderPage(env, 'Admin', '<div class="card"><p>Token CSRF tidak valid. Muat ulang dashboard lalu coba lagi.</p></div>'), 403);
       }
+      // Step-up (vault, 4 Des 2026): perubahan konfigurasi/kunci wajib
+      // verifikasi ulang — sesi login saja tidak cukup. Tanpa bukti
+      // step-up, tampilkan halaman challenge (field asli dipertahankan
+      // sebagai hidden input, jadi aksi bisa dilanjutkan sesudah
+      // verifikasi tanpa mengisi ulang form).
+      const STEP_UP_FORM_PATHS = new Set(['/kendali/settings', '/kendali/imgbb/add', '/kendali/imgbb/delete', '/kendali/plugins/save', '/kendali/plugins/toggle', '/kendali/super/pcbuilder', '/kendali/super/dracin-keys', '/kendali/users/delete', '/kendali/vault/migrate']);
+      if (STEP_UP_FORM_PATHS.has(path)) {
+        const step = await verifyStepUpForm(request, form, env);
+        if (step !== 'ok') {
+          return stepUpChallengePage({ env, action: path, form, csrf: await csrfToken(env), error: step });
+        }
+      }
       if (path === '/kendali/upload-image') {
         // Upload gambar via ImgBB (perintah pemilik 30 Okt 2026, "tidak ribet"):
         // admin pilih file di editor -> Worker kirim file ke ImgBB pakai
@@ -6066,7 +6105,8 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
         const json = (obj, status) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
         const ip = clientIp(request);
         if (!(await checkRateLimit(env, 'upload:' + ip, 20, 60 * 60 * 1000))) return json({ ok: false, error: 'Terlalu banyak upload. Coba lagi nanti.' }, 429);
-        const keys = await getImgbbKeys(env);
+        let keys;
+        try { keys = await getImgbbKeys(env); } catch (e) { return json({ ok: false, error: 'Vault tidak bisa dibuka — periksa VAULT_MASTER_KEY.' }, 503); }
         if (!keys.length) return json({ ok: false, error: 'Kunci API ImgBB belum diset di Pengaturan.' }, 400);
         const file = form.get('image');
         const isFile = file && typeof file === 'object' && typeof file.size === 'number';
@@ -6095,14 +6135,14 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
             const imgUrl = data && data.success && data.data && (data.data.display_url || data.data.url);
             if (imgUrl) {
               entry.ok = new Date().toISOString(); entry.fail = ''; entry.fail_reason = '';
-              await saveImgbbKeys(env, keys);
+              try { await saveImgbbKeys(env, keys); } catch (e) { /* status gagal tersimpan — upload sudah berhasil */ }
               return json({ ok: true, url: imgUrl }, 200);
             }
             entry.fail = new Date().toISOString(); entry.fail_reason = 'ImgBB menolak (status ' + up.status + ')';
           } catch (e) {
             entry.fail = new Date().toISOString(); entry.fail_reason = 'gagal menghubungi ImgBB';
           }
-          await saveImgbbKeys(env, keys);
+          try { await saveImgbbKeys(env, keys); } catch (e) { /* status gagal tersimpan — lanjut ke kunci berikut */ }
         }
         return json({ ok: false, error: 'Semua kunci ImgBB gagal (' + keys.length + ' kunci dicoba).' }, 502);
       }
@@ -6131,34 +6171,63 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
           const on = form.get('plugin_' + pd.id) !== null ? 1 : 0;
           await env.DB.prepare(`UPDATE cms_plugins SET enabled = ? WHERE id = ?`).bind(on, pd.id).run();
         }
+        await logAdminConfig(env, 'plugin_save', 'cms_plugins', 'disimpan: ' + pluginDefs.length + ' plugin');
         return redirect(withNotice('/kendali/plugins', 'plugin-disimpan'));
       }
       if (path === '/kendali/imgbb/add') {
         const nk = String(form.get('new_key') || '').trim();
         if (/^[A-Za-z0-9]{10,64}$/.test(nk)) {
+          // Kunci baru SELALU masuk vault — tanpa VAULT_MASTER_KEY, tolak
+          // (jangan tulis plaintext baru).
+          if (!vaultAvailable(env)) return redirect(withNotice('/kendali/settings', 'vault-belum-dikonfigurasi'));
           const arr = await getImgbbKeys(env);
-          if (!arr.some(e => e.k === nk)) { arr.push({ k: nk, ok: '', fail: '', fail_reason: '' }); await saveImgbbKeys(env, arr); }
+          if (!arr.some(e => e.k === nk)) {
+            arr.push({ k: nk, ok: '', fail: '', fail_reason: '' });
+            await saveImgbbKeys(env, arr);
+            await logAdminConfig(env, 'imgbb_add', 'imgbb_api_keys', 'jumlah: ' + arr.length);
+          }
         }
         return redirect(withNotice('/kendali/settings', 'kunci-ditambah'));
       }
       if (path === '/kendali/imgbb/delete') {
         const idx = Number(form.get('index') || -1);
         const arr = await getImgbbKeys(env);
-        if (idx >= 0 && idx < arr.length) { arr.splice(idx, 1); await saveImgbbKeys(env, arr); }
+        if (idx >= 0 && idx < arr.length) {
+          if (!vaultAvailable(env)) return redirect(withNotice('/kendali/settings', 'vault-belum-dikonfigurasi'));
+          arr.splice(idx, 1);
+          await saveImgbbKeys(env, arr);
+          await logAdminConfig(env, 'imgbb_delete', 'imgbb_api_keys', 'index: ' + idx + ', jumlah: ' + arr.length);
+        }
         return redirect(withNotice('/kendali/settings', 'kunci-dihapus'));
+      }
+      // Migrasi kunci ImgBB plaintext -> vault terenkripsi (vault, 4 Des 2026).
+      if (path === '/kendali/vault/migrate') {
+        if (!vaultAvailable(env)) return redirect(withNotice('/kendali/settings', 'vault-belum-dikonfigurasi'));
+        let n = 0;
+        try {
+          n = await migrateImgbbToVault(env);
+        } catch (e) {
+          return redirect(withNotice('/kendali/settings', 'vault-tidak-bisa-dibuka'));
+        }
+        if (!n) return redirect(withNotice('/kendali/settings', 'tidak-ada-yang-dimigrasi'));
+        await logAdminConfig(env, 'vault_migrate', 'imgbb_api_keys', 'jumlah: ' + n);
+        return redirect(withNotice('/kendali/settings', 'vault-migrasi-selesai'));
       }
       if (path === '/kendali/super/pcbuilder') {
         const active = String(form.get('pcbuilder_active') || '0') === '1' ? '1' : '0';
         const msg = String(form.get('pcbuilder_message') || '').trim().slice(0, 200);
         await env.DB.prepare(`INSERT OR REPLACE INTO cms_settings (key, value) VALUES ('pcbuilder_event_active', ?)`).bind(active).run();
         await env.DB.prepare(`INSERT OR REPLACE INTO cms_settings (key, value) VALUES ('pcbuilder_event_text', ?)`).bind(msg).run();
+        await logAdminConfig(env, 'pcbuilder_save', 'pcbuilder_event_active', 'aktif: ' + active);
         return redirect(withNotice('/kendali/super', 'event-disimpan'));
       }
 
       if (path === '/kendali/super/dracin-keys') {
         const action = String(form.get('action') || '');
         if (action === 'revoke') {
-          await env.DB.prepare(`UPDATE dracin_api_keys SET active = 0 WHERE id = ?`).bind(String(form.get('id') || '')).run();
+          const revokeId = String(form.get('id') || '');
+          await env.DB.prepare(`UPDATE dracin_api_keys SET active = 0 WHERE id = ?`).bind(revokeId).run();
+          await logAdminConfig(env, 'dracin_keys_save', 'dracin_api_keys', 'cabut, id: ' + revokeId);
           return redirect('/kendali/super');
         }
         if (action === 'create') {
@@ -6171,6 +6240,7 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
           const hash = await sha256Hex(raw);
           const id = 'dk-' + Date.now().toString(36) + '-' + randomHex(4);
           await env.DB.prepare(`INSERT INTO dracin_api_keys (id, name, key_hash, scope, active, created_at) VALUES (?, ?, ?, ?, ?, ?)`).bind(id, name, hash, scope, 1, Date.now()).run();
+          await logAdminConfig(env, 'dracin_keys_save', 'dracin_api_keys', 'buat, scope: ' + scope + ', id: ' + id);
           const content = `<h2>Kunci API Dracin Baru</h2>${adminNav('/kendali/super')}<div class="card"><h3>Simpan kunci ini sekarang — hanya tampil sekali</h3><p>Nama: <b>${esc(name)}</b> · Scope: <b>${esc(scope)}</b></p><p style="word-break:break-all"><code>${esc(raw)}</code></p><p>Pakai sebagai header <code>Authorization: Bearer &lt;kunci&gt;</code>. Setelah halaman ini ditutup, kunci tidak bisa dilihat lagi — yang tersimpan di database hanya hash-nya. Bila hilang, cabut kunci ini dari Super Panel lalu buat yang baru.</p><p><a href="/kendali/super">← Kembali ke Super Panel</a></p></div>`;
           return html(await renderPage(env, 'Kunci API Dracin Baru', content));
         }
@@ -6269,6 +6339,9 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
         if (cerpenConfigToSave !== null) {
           await env.DB.prepare(`INSERT OR REPLACE INTO cms_settings (key, value) VALUES ('cerpen_config', ?)`).bind(cerpenConfigToSave).run();
         }
+        // Log HANYA nama field yang dikirim — tidak pernah nilainya.
+        const changedFields = [...form.keys()].filter(k => !['csrf', 'return_to', 'step_up', 'step_up_password'].includes(k));
+        await logAdminConfig(env, 'settings_save', 'cms_settings', changedFields.join(', '));
         const retS = String(form.get('return_to') || '');
         return redirect(withNotice(retS.startsWith('/kendali/') ? retS : '/kendali/settings', 'pengaturan-disimpan'));
       }
@@ -6354,7 +6427,9 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
         return redirect('/kendali/posts');
       }
       if (path === '/kendali/users/delete') {
-        await env.DB.prepare(`DELETE FROM cms_users WHERE id = ?`).bind(String(form.get('id') || '')).run();
+        const uid = String(form.get('id') || '');
+        await env.DB.prepare(`DELETE FROM cms_users WHERE id = ?`).bind(uid).run();
+        await logAdminConfig(env, 'users_delete', 'cms_users', 'id: ' + uid);
         return redirect(withNotice('/kendali/users', 'akun-dihapus'));
       }
       if (path === '/kendali/posts/delete') {
@@ -6405,8 +6480,10 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
       }
       if (path === '/kendali/plugins/toggle') {
         const id = String(form.get('id') || '');
+        const enabled = Number(form.get('enabled')) ? 1 : 0;
         if (pluginDefs.some(p => p.id === id)) {
-          await env.DB.prepare(`UPDATE cms_plugins SET enabled = ? WHERE id = ?`).bind(Number(form.get('enabled')) ? 1 : 0, id).run();
+          await env.DB.prepare(`UPDATE cms_plugins SET enabled = ? WHERE id = ?`).bind(enabled, id).run();
+          await logAdminConfig(env, 'plugin_toggle', 'cms_plugins', 'id: ' + id + ', enabled: ' + enabled);
         }
         const retP = String(form.get('return_to') || '');
         return redirect(withNotice(retP.startsWith('/kendali/') ? retP : '/kendali/plugins', 'plugin-disimpan'));
