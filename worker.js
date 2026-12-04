@@ -34,6 +34,7 @@ import { handleCoinApi, handleCoinAdmin, renderCoinPanel } from './coins.js';
 import { handleSocialApi, handleSocialAdminApi, handleBookmarksApi, renderSocialReportsPanel, renderSocialStatsPanel, getSocialDashboardSummary } from './social.js';
 import { resolveCerpenRelease, enforceCerpenAppGate, CERPEN_MIN_VERSION } from './cerpen-gate.js';
 import { handleCerpenTrackApi, handleCerpenTrackAdmin, renderCerpenTrackPanel, enforceCerpenApiKeyIfPresent } from './cerpen-admin.js';
+import { handleSdeValidate, handleSdeAdmin, handleStepUp, renderSdePanel } from './sde-otak.js';
 import { handleDlRedirect, tryDlRedirect, renderDlPanel, handleDlCreate, handleDlToggle, DL_HOST, DL_WORKERS_DEV_HOST } from './dl.js';
 import { handleHubApi, renderHubPanel, renderRoomPanel } from './hub.js';
 export { resetCerpenReleaseCacheForTest } from './cerpen-gate.js';
@@ -368,7 +369,7 @@ body.nav-modern{padding-bottom:132px}
 </style>`;
 
 function adminNav(current) {
-  const items = [['/kendali', 'Dashboard'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse']];
+  const items = [['/kendali', 'Dashboard'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse'], ['/kendali/sde-kunci', 'Kunci SDE']];
   return ADMIN_CSS + '<nav class="adm-nav" aria-label="Navigasi admin">' + items.map(([href, label]) => '<a href="' + href + '"' + (href === current ? ' class="on" aria-current="page"' : '') + '>' + label + '</a>').join('') + '</nav>';
 }
 
@@ -3645,6 +3646,25 @@ async function handleFetch(request, env, ctx) {
       if (r) return r;
     }
 
+    // ---- Sistem kunci online Save Data Editor (modul sde-otak.js) ----
+    // POST /sde-otak: validasi kunci pribadi aplikasi -> lepas KUNCI OTAK.
+    // /api/admin/sde-keys: kelola kunci (admin + CSRF; mutasi butuh step-up).
+    // POST /api/admin/step-up: tukar ADMIN_TOKEN (dimasukkan ulang) dengan
+    // token step-up 10 menit. Ditempatkan di sini (sebelum blok POST admin
+    // yang memanggil formData()) karena membaca body JSON.
+    if (path === '/sde-otak') {
+      const r = await handleSdeValidate(request, env, url);
+      if (r) return r;
+    }
+    if (path.startsWith('/api/admin/sde-keys')) {
+      const r = await handleSdeAdmin(request, env, url, admin);
+      if (r) return r;
+    }
+    if (path === '/api/admin/step-up') {
+      const r = await handleStepUp(request, env, url, admin);
+      if (r) return r;
+    }
+
     // ---- Sistem Koin Cerpen (v87, modul coins.js) ----
     // Auth aplikasi + endpoint koin + admin koin. Ditempatkan di sini
     // (sebelum blok POST admin yang memanggil formData()) karena membaca
@@ -5302,7 +5322,7 @@ requestAnimationFrame(draw);
     // Logika: tiap urusan punya halamannya sendiri, supaya menulis post
     // tidak harus melewati Backup, Sesi, Pengaturan, Komentar, dan Plugin.
     // /kendali = ringkasan + navigasi saja. Post Baru = /kendali/posts/new.
-    if (admin && request.method === 'GET' && (path === '/kendali' || path === '/kendali/super' || path === '/kendali/posts' || path === '/kendali/posts/new' || path === '/kendali/comments' || path === '/kendali/users' || path === '/kendali/baca' || path === '/kendali/plugins' || path === '/kendali/settings' || path === '/kendali/sessions' || path === '/kendali/backup' || path === '/kendali/cerpen-api' || path === '/kendali/koin' || path === '/kendali/cerpen-pantau' || path === '/kendali/statistik' || path === '/kendali/laporan' || path === '/kendali/md-backup' || path === '/kendali/tamper' || path === '/kendali/taptap' || path === '/kendali/dl' || path === '/kendali/hub' || path === '/kendali/room')) {
+    if (admin && request.method === 'GET' && (path === '/kendali' || path === '/kendali/super' || path === '/kendali/posts' || path === '/kendali/posts/new' || path === '/kendali/comments' || path === '/kendali/users' || path === '/kendali/baca' || path === '/kendali/plugins' || path === '/kendali/settings' || path === '/kendali/sessions' || path === '/kendali/backup' || path === '/kendali/cerpen-api' || path === '/kendali/koin' || path === '/kendali/cerpen-pantau' || path === '/kendali/statistik' || path === '/kendali/laporan' || path === '/kendali/md-backup' || path === '/kendali/tamper' || path === '/kendali/taptap' || path === '/kendali/dl' || path === '/kendali/hub' || path === '/kendali/room' || path === '/kendali/sde-kunci')) {
       const csrf = await csrfToken(env);
       const csrfField = `<input type="hidden" name="csrf" value="${csrf}">`;
       const nav = adminNav(path);
@@ -5315,6 +5335,11 @@ requestAnimationFrame(draw);
       if (path === '/kendali/cerpen-pantau') {
         const content = await renderCerpenTrackPanel(env, csrf, nav, noticeHtml(url));
         return html(await renderPage(env, 'Pantau Cerpen', content));
+      }
+      // ---- Admin: panel Kunci SDE (modul sde-otak.js) ----
+      if (path === '/kendali/sde-kunci') {
+        const content = await renderSdePanel(env, csrf, nav, noticeHtml(url));
+        return html(await renderPage(env, 'Kunci SDE', content));
       }
       // ---- Admin: statistik Cerpen ala YouTube Studio (v87.3, social.js) ----
       if (path === '/kendali/statistik') {
