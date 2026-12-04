@@ -2713,6 +2713,9 @@ assert(r.status === 200 && jj.logs.some(l => l.hasil === 'ok') && jj.logs.some(l
 // + nav), tanpa admin -> 404.
 r = await call('GET', '/kendali/sde-kunci', null, cookie); t = await r.text();
 assert(r.status === 200 && t.includes('Kunci SDE') && t.includes('sde-create-form') && t.includes('sde-keys-body'), 'sde: panel /kendali/sde-kunci render sebagai admin');
+assert(!t.includes('sde-stepup-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex'), 'sde: modal step-up tidak pakai display:flex inline (hidden harus bekerja)');
+assert(!t.includes('sde-extend-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex'), 'sde: modal perpanjang tidak pakai display:flex inline (hidden harus bekerja)');
+assert(t.includes('#sde-stepup-modal:not([hidden])') && t.includes('#sde-extend-modal:not([hidden])'), 'sde: modal tampil hanya saat tidak hidden');
 r = await call('GET', '/kendali/sde-kunci'); t = await r.text();
 assert(r.status === 404 && t.includes('Tidak ditemukan'), 'sde: panel tanpa admin -> 404');
 // 39c. Vault konfigurasi + step-up form (4 Des 2026, vault.js):
