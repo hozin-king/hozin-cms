@@ -169,3 +169,8 @@ CREATE TABLE IF NOT EXISTS sde_keys (id TEXT PRIMARY KEY, key_hash TEXT UNIQUE N
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sde_keys_hash ON sde_keys(key_hash);
 CREATE TABLE IF NOT EXISTS sde_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, key_id TEXT NOT NULL DEFAULT '', hasil TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_sde_logs_ts ON sde_logs(ts);
+-- Log perubahan konfigurasi admin (4 Des 2026, vault.js).
+-- admin_config_log: HANYA metadata (waktu, aksi, nama kunci, detail
+-- non-rahasia) — tidak pernah nilai secret/kunci.
+CREATE TABLE IF NOT EXISTS admin_config_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, aksi TEXT NOT NULL, kunci TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_admin_config_log_ts ON admin_config_log(ts);
