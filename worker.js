@@ -35,10 +35,15 @@ import { handleSocialApi, handleSocialAdminApi, handleBookmarksApi, renderSocial
 import { resolveCerpenRelease, enforceCerpenAppGate, CERPEN_MIN_VERSION } from './cerpen-gate.js';
 import { handleCerpenTrackApi, handleCerpenTrackAdmin, renderCerpenTrackPanel, enforceCerpenApiKeyIfPresent } from './cerpen-admin.js';
 import { handleSdeValidate, handleSdeAdmin, handleStepUp, renderSdePanel } from './sde-otak.js';
+import { checkThreat, handleThreatAdmin, renderPerisaiPanel, threatNoteLoginFail, threatIsAccountLocked, threatUnlockAccount, isHashBlocked, threatHashBytes, logThreat, addThreatBlock, deleteThreatBlock, setThreatMode, setThreatConfig } from './threat.js';
 import { vaultAvailable, getVaultImgbbKeys, getPlainImgbbKeys, deletePlainImgbbKeys, setVaultValue, getVaultStatus, migrateImgbbToVault, logAdminConfig, getAdminConfigLog, verifyStepUpForm, stepUpChallengePage } from './vault.js';
 import { handleDlRedirect, tryDlRedirect, renderDlPanel, handleDlCreate, handleDlToggle, DL_HOST, DL_WORKERS_DEV_HOST } from './dl.js';
 import { handleHubApi, renderHubPanel, renderRoomPanel } from './hub.js';
 export { resetCerpenReleaseCacheForTest } from './cerpen-gate.js';
+// Perisai (threat.js): ekspor ulang helper tes supaya test-dist.mjs (yang
+// menjalankan suite melawan dist/worker.js) memakai instance modul yang
+// sama dengan bundle, bukan salinan sumber — cache isolate ikut ter-reset.
+export { checkThreat, setThreatMode, setThreatConfig, addThreatBlock, isHashBlocked, threatHashBytes, threatNoteLoginFail, threatIsAccountLocked, threatUnlockAccount, resetThreatCacheForTest, getThreatStatus } from './threat.js';
 import { isScheduled, visibilityLabel, postCard, renderCommentsTree, adBanner, viewEye, tagLinks } from './content.js';
 import { wibParts, computeReadingStats, pickFirstVisit, formatStopwatch, STOPWATCH_EVENTS, nextEventMs, readingTrackerScript, HEARTBEAT_MAX_SECONDS, READING_DAILY_CAP_SECONDS, READING_RATE_LIMIT, READING_RATE_WINDOW_MS } from './reading.js';
 import { ensureSchema, getSetting, getAllSettings, getEnabledPlugins, doBackup, renderPage, envSiteTitle, pruneAnalytics, pruneRateTables, VIEW_EVENTS_RETENTION_DAYS } from './store.js';
@@ -370,7 +375,7 @@ body.nav-modern{padding-bottom:132px}
 </style>`;
 
 function adminNav(current) {
-  const items = [['/kendali', 'Dashboard'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse'], ['/kendali/sde-kunci', 'Kunci SDE']];
+  const items = [['/kendali', 'Dashboard'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse'], ['/kendali/sde-kunci', 'Kunci SDE'], ['/kendali/perisai', 'Perisai']];
   return ADMIN_CSS + '<nav class="adm-nav" aria-label="Navigasi admin">' + items.map(([href, label]) => '<a href="' + href + '"' + (href === current ? ' class="on" aria-current="page"' : '') + '>' + label + '</a>').join('') + '</nav>';
 }
 
@@ -404,10 +409,15 @@ const ADMIN_NOTICES = {
   'link-dibuat': 'Link download dibuat.',
   'link-diubah': 'Link download diubah.',
   'link-gagal': 'Link gagal dibuat — periksa URL target dan kode.',
+  'perisai-blokir-ditambah': 'Blokir Perisai ditambah.',
+  'perisai-blokir-dihapus': 'Blokir Perisai dihapus.',
+  'perisai-mode-disimpan': 'Mode Perisai disimpan.',
+  'perisai-config-disimpan': 'Ambang Perisai disimpan.',
+  'perisai-tidak-valid': 'Input Perisai tidak valid — tidak ada yang diubah.',
 };
 // Slug notice yang menandai KEGAGALAN (bukan keberhasilan): tampil dengan
 // label "Gagal:" + garis merah, bukan "Berhasil:".
-const ADMIN_NOTICE_ERRORS = new Set(['cerpen-config-tidak-valid', 'adsense-tidak-valid', 'link-gagal', 'vault-belum-dikonfigurasi', 'tidak-ada-yang-dimigrasi', 'vault-tidak-bisa-dibuka']);
+const ADMIN_NOTICE_ERRORS = new Set(['cerpen-config-tidak-valid', 'adsense-tidak-valid', 'link-gagal', 'vault-belum-dikonfigurasi', 'tidak-ada-yang-dimigrasi', 'vault-tidak-bisa-dibuka', 'perisai-tidak-valid']);
 function noticeHtml(url) {
   const slug = url.searchParams.get('notice') || '';
   const msg = ADMIN_NOTICES[slug];
@@ -3092,6 +3102,17 @@ async function handleFetch(request, env, ctx) {
     const admin = await isAdmin(request, env);
     const commenter = admin ? null : await getCommenter(request, env);
 
+    // ---- Perisai (Pyramid of Pain, modul threat.js, 5 Des 2026) ----
+    // Middleware ancaman di SEMUA request (setelah schema + sesi admin
+    // diketahui): sesi admin tidak pernah diblokir; halaman login
+    // dikecualikan dari blokir IP (rate-limit + kunci akun tetap jalan
+    // di handler login). checkThreat tidak pernah melempar — gagal D1 =
+    // fail-open (baca publik tetap jalan).
+    if (!admin) {
+      const threatRes = await checkThreat(request, env);
+      if (threatRes) return threatRes;
+    }
+
     // ---- Publik: event super admin PC Builder (game v1.0.3) ----
     // Game hanya cek apakah respons mengandung kata "discount" (case-insensitive).
     // Jadi saat event NONAKTIF, respons sengaja TIDAK mengandung kata itu sama sekali,
@@ -3678,6 +3699,15 @@ async function handleFetch(request, env, ctx) {
     }
     if (path === '/api/admin/step-up') {
       const r = await handleStepUp(request, env, url, admin);
+      if (r) return r;
+    }
+
+    // ---- Perisai — Pyramid of Pain (modul threat.js, 5 Des 2026) ----
+    // /api/admin/threat/*: status/blokir/log/mode/config (admin + CSRF;
+    // mutasi butuh step-up). Ditempatkan di sini (sebelum blok POST admin
+    // yang memanggil formData()) karena membaca body JSON.
+    if (path.startsWith('/api/admin/threat')) {
+      const r = await handleThreatAdmin(request, env, url, admin);
       if (r) return r;
     }
 
@@ -5255,8 +5285,17 @@ requestAnimationFrame(draw);
           return html(await renderPage(env, 'Akun', '<div class="card"><p>Nama pengguna atau password salah.</p><p><a href="/akun">Kembali</a></p></div>'), 403);
         }
         if (env.ADMIN_TOKEN && safeEqualHex(password, env.ADMIN_TOKEN)) {
+          // Perisai L6: kunci akun karena credential stuffing — dicek di
+          // sini (SETELAH token cocok) supaya percobaan gagal tetap
+          // tercatat di jejak rate-limit (batas per-akun 5/15 menit tetap
+          // jalan + respons 403 generiknya tidak berubah); kunci Perisai
+          // memperpanjang penguncian sampai 30 menit + terlihat di panel.
+          if (await threatIsAccountLocked(env, username)) {
+            return html(await renderPage(env, 'Akun', '<div class="card"><p>Nama pengguna atau password salah.</p><p><a href="/akun">Kembali</a></p></div>'), 403);
+          }
           await env.DB.prepare(`DELETE FROM cms_login_attempts WHERE ip = ?`).bind(ip).run();
           await env.DB.prepare(`DELETE FROM cms_login_attempts WHERE ip = ?`).bind('acct:' + username).run();
+          await threatUnlockAccount(env, username);
           const remember = form.get('remember') === '1';
           const cookies = await issueTokens(env, request, remember);
           return redirectWithCookies('/kendali', [...cookies, 'cms_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0']);
@@ -5264,6 +5303,7 @@ requestAnimationFrame(draw);
         await env.DB.prepare(`INSERT INTO cms_login_attempts (ip, created_at) VALUES (?, ?)`).bind(ip, new Date().toISOString()).run();
         await env.DB.prepare(`INSERT INTO cms_login_attempts (ip, created_at) VALUES (?, ?)`).bind('acct:' + username, new Date().toISOString()).run();
         await logSecurityEvent(env, 'login_gagal', request);
+        await threatNoteLoginFail(env, ip, username);
         return html(await renderPage(env, 'Akun', '<div class="card"><p>Nama pengguna atau password salah.</p><p><a href="/akun">Kembali</a></p></div>'), 403);
       }
       if (!(await checkRateLimit(env, 'akun:' + ip, 5, 15 * 60 * 1000))) {
@@ -5289,6 +5329,7 @@ requestAnimationFrame(draw);
       const ok = user && await verifyPassword(password, user.salt, user.password_hash);
       if (!ok) {
         await env.DB.prepare(`INSERT INTO cms_login_attempts (ip, created_at) VALUES (?, ?)`).bind('acct:' + username, new Date().toISOString()).run();
+        await threatNoteLoginFail(env, ip, username);
         return html(await renderPage(env, 'Akun', '<div class="card"><p>Nama pengguna atau password salah.</p><p><a href="/akun">Kembali</a></p></div>'), 403);
       }
       // (v83) Akun belum verifikasi email tidak boleh login. Akun lama
@@ -5298,7 +5339,16 @@ requestAnimationFrame(draw);
       }
       // Login benar: bersihkan jejak gagal akun ini (jangan hukum pengguna
       // sah yang sempat salah ketik lalu berhasil masuk).
+      // Perisai L6: kunci akun karena credential stuffing — dicek di sini
+      // (SETELAH password cocok) supaya percobaan gagal tetap tercatat di
+      // jejak rate-limit (batas per-akun 10/15 menit + respons 429-nya
+      // tidak berubah); kunci Perisai memperpanjang penguncian sampai
+      // 30 menit + terlihat di panel Perisai.
+      if (await threatIsAccountLocked(env, username)) {
+        return html(await renderPage(env, 'Akun', '<div class="card"><p>Nama pengguna atau password salah.</p><p><a href="/akun">Kembali</a></p></div>'), 403);
+      }
       await env.DB.prepare(`DELETE FROM cms_login_attempts WHERE ip = ?`).bind('acct:' + username).run();
+      await threatUnlockAccount(env, username);
       const cookie = await userSessionCookie(env, user.id);
       const headers = new Headers({ location: '/' });
       headers.append('set-cookie', cookie);
@@ -5338,7 +5388,7 @@ requestAnimationFrame(draw);
     // Logika: tiap urusan punya halamannya sendiri, supaya menulis post
     // tidak harus melewati Backup, Sesi, Pengaturan, Komentar, dan Plugin.
     // /kendali = ringkasan + navigasi saja. Post Baru = /kendali/posts/new.
-    if (admin && request.method === 'GET' && (path === '/kendali' || path === '/kendali/super' || path === '/kendali/posts' || path === '/kendali/posts/new' || path === '/kendali/comments' || path === '/kendali/users' || path === '/kendali/baca' || path === '/kendali/plugins' || path === '/kendali/settings' || path === '/kendali/sessions' || path === '/kendali/backup' || path === '/kendali/cerpen-api' || path === '/kendali/koin' || path === '/kendali/cerpen-pantau' || path === '/kendali/statistik' || path === '/kendali/laporan' || path === '/kendali/md-backup' || path === '/kendali/tamper' || path === '/kendali/taptap' || path === '/kendali/dl' || path === '/kendali/hub' || path === '/kendali/room' || path === '/kendali/sde-kunci')) {
+    if (admin && request.method === 'GET' && (path === '/kendali' || path === '/kendali/super' || path === '/kendali/posts' || path === '/kendali/posts/new' || path === '/kendali/comments' || path === '/kendali/users' || path === '/kendali/baca' || path === '/kendali/plugins' || path === '/kendali/settings' || path === '/kendali/sessions' || path === '/kendali/backup' || path === '/kendali/cerpen-api' || path === '/kendali/koin' || path === '/kendali/cerpen-pantau' || path === '/kendali/statistik' || path === '/kendali/laporan' || path === '/kendali/md-backup' || path === '/kendali/tamper' || path === '/kendali/taptap' || path === '/kendali/dl' || path === '/kendali/hub' || path === '/kendali/room' || path === '/kendali/sde-kunci' || path === '/kendali/perisai')) {
       const csrf = await csrfToken(env);
       const csrfField = `<input type="hidden" name="csrf" value="${csrf}">`;
       const nav = adminNav(path);
@@ -5356,6 +5406,11 @@ requestAnimationFrame(draw);
       if (path === '/kendali/sde-kunci') {
         const content = await renderSdePanel(env, csrf, nav, noticeHtml(url));
         return html(await renderPage(env, 'Kunci SDE', content));
+      }
+      // ---- Admin: panel Perisai — Pyramid of Pain (modul threat.js) ----
+      if (path === '/kendali/perisai') {
+        const content = await renderPerisaiPanel(env, csrf, nav, noticeHtml(url));
+        return html(await renderPage(env, 'Perisai', content));
       }
       // ---- Admin: statistik Cerpen ala YouTube Studio (v87.3, social.js) ----
       if (path === '/kendali/statistik') {
@@ -6090,7 +6145,7 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
       // step-up, tampilkan halaman challenge (field asli dipertahankan
       // sebagai hidden input, jadi aksi bisa dilanjutkan sesudah
       // verifikasi tanpa mengisi ulang form).
-      const STEP_UP_FORM_PATHS = new Set(['/kendali/settings', '/kendali/imgbb/add', '/kendali/imgbb/delete', '/kendali/plugins/save', '/kendali/plugins/toggle', '/kendali/super/pcbuilder', '/kendali/super/dracin-keys', '/kendali/users/delete', '/kendali/vault/migrate']);
+      const STEP_UP_FORM_PATHS = new Set(['/kendali/settings', '/kendali/imgbb/add', '/kendali/imgbb/delete', '/kendali/plugins/save', '/kendali/plugins/toggle', '/kendali/super/pcbuilder', '/kendali/super/dracin-keys', '/kendali/users/delete', '/kendali/vault/migrate', '/kendali/perisai/block-add', '/kendali/perisai/block-delete', '/kendali/perisai/mode', '/kendali/perisai/config']);
       if (STEP_UP_FORM_PATHS.has(path)) {
         const step = await verifyStepUpForm(request, form, env);
         if (step !== 'ok') {
@@ -6122,6 +6177,16 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
           if (typeof file.slice === 'function') magicOk = isImageMagic(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
         } catch (e) { magicOk = false; }
         if (!magicOk) return json({ ok: false, error: 'File bukan gambar yang valid (JPG/PNG/GIF/WebP).' }, 400);
+        // Perisai L1: hash SHA-256 file yang terdaftar sebagai ancaman
+        // ditolak sebelum dikirim ke ImgBB (tidak ada upload, tidak ada
+        // biaya kunci). Hash saja yang dicatat di log, bukan isi file.
+        try {
+          const fileHash = await threatHashBytes(new Uint8Array(await file.arrayBuffer()));
+          if (fileHash && await isHashBlocked(env, fileHash)) {
+            await logThreat(env, { ip, level: '1', rule: 'l1-hash-block', action: 'block', path, detail: 'sha256:' + fileHash.slice(0, 16) });
+            return json({ ok: false, error: 'File ini diblokir Perisai (hash terdaftar sebagai ancaman).' }, 403);
+          }
+        } catch (e) { /* hash gagal = lanjut seperti biasa */ }
         // Pilih acak, coba satu per satu sampai ada yang berhasil.
         const order = keys.map((_, i) => i);
         for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
@@ -6212,6 +6277,46 @@ document.querySelectorAll('[data-md-delete]').forEach(function (btn) {
         if (!n) return redirect(withNotice('/kendali/settings', 'tidak-ada-yang-dimigrasi'));
         await logAdminConfig(env, 'vault_migrate', 'imgbb_api_keys', 'jumlah: ' + n);
         return redirect(withNotice('/kendali/settings', 'vault-migrasi-selesai'));
+      }
+      // ---- Perisai (Pyramid of Pain, modul threat.js) ----
+      // Semua mutasi di sini sudah lewat step-up di atas (STEP_UP_FORM_PATHS).
+      if (path === '/kendali/perisai/block-add') {
+        const expH = Number(form.get('expires_hours') || '');
+        const res = await addThreatBlock(env, { type: String(form.get('type') || ''), value: String(form.get('value') || ''), reason: String(form.get('reason') || ''), source: 'manual', createdBy: 'admin', expiresAt: Number.isFinite(expH) && expH > 0 ? Date.now() + expH * 3600000 : null });
+        if (!res.ok) return redirect(withNotice('/kendali/perisai', 'perisai-tidak-valid'));
+        await logAdminConfig(env, 'perisai_block_add', 'threat_blocks', String(form.get('type') || '') + ':' + String(form.get('value') || ''));
+        return redirect(withNotice('/kendali/perisai', 'perisai-blokir-ditambah'));
+      }
+      if (path === '/kendali/perisai/block-delete') {
+        const res = await deleteThreatBlock(env, form.get('id'));
+        if (!res.ok) return redirect(withNotice('/kendali/perisai', 'perisai-tidak-valid'));
+        await logAdminConfig(env, 'perisai_block_delete', 'threat_blocks', 'id: ' + String(form.get('id') || ''));
+        return redirect(withNotice('/kendali/perisai', 'perisai-blokir-dihapus'));
+      }
+      if (path === '/kendali/perisai/mode') {
+        const res = await setThreatMode(env, String(form.get('mode') || ''));
+        if (!res.ok) return redirect(withNotice('/kendali/perisai', 'perisai-tidak-valid'));
+        await logAdminConfig(env, 'perisai_mode', 'threat_mode', 'mode: ' + res.mode);
+        return redirect(withNotice('/kendali/perisai', 'perisai-mode-disimpan'));
+      }
+      if (path === '/kendali/perisai/config') {
+        // Panel mengirim menit/jam (ramah manusia); simpan sebagai ms.
+        const fields = [
+          ['threat_l4_score_block', 'threat_l4_score_block', 1],
+          ['threat_scan_window_ms', 'threat_scan_window_ms', 60000],
+          ['threat_scan_probe_limit', 'threat_scan_probe_limit', 1],
+          ['threat_enum_paths_limit', 'threat_enum_paths_limit', 1],
+          ['threat_auto_ban_ms', 'threat_auto_ban_ms', 3600000],
+          ['threat_stuffing_ip_limit', 'threat_stuffing_ip_limit', 1],
+          ['threat_stuffing_window_ms', 'threat_stuffing_window_ms', 60000],
+          ['threat_account_lock_ms', 'threat_account_lock_ms', 60000],
+        ];
+        for (const [formKey, cfgKey, mult] of fields) {
+          const res = await setThreatConfig(env, cfgKey, Number(form.get(formKey) || '') * mult);
+          if (!res.ok) return redirect(withNotice('/kendali/perisai', 'perisai-tidak-valid'));
+        }
+        await logAdminConfig(env, 'perisai_config', 'threat_*', 'ambang diperbarui');
+        return redirect(withNotice('/kendali/perisai', 'perisai-config-disimpan'));
       }
       if (path === '/kendali/super/pcbuilder') {
         const active = String(form.get('pcbuilder_active') || '0') === '1' ? '1' : '0';
