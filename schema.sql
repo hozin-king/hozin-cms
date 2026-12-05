@@ -174,3 +174,14 @@ CREATE INDEX IF NOT EXISTS idx_sde_logs_ts ON sde_logs(ts);
 -- non-rahasia) — tidak pernah nilai secret/kunci.
 CREATE TABLE IF NOT EXISTS admin_config_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, aksi TEXT NOT NULL, kunci TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS idx_admin_config_log_ts ON admin_config_log(ts);
+-- Perisai — Pyramid of Pain (5 Des 2026, threat.js).
+-- threat_blocks: daftar blokir (type ip/domain/hash/account) manual +
+-- auto (auto-ban kadaluarsa sendiri). threat_log: HANYA metadata
+-- (waktu, IP, level, aturan, aksi, path, detail non-rahasia) — tidak
+-- pernah isi body, password, atau token. Retensi 30 hari.
+CREATE TABLE IF NOT EXISTS threat_blocks (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, value TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'manual', created_by TEXT NOT NULL DEFAULT 'admin', created_at INTEGER NOT NULL, expires_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_threat_blocks_type_value ON threat_blocks(type, value);
+CREATE INDEX IF NOT EXISTS idx_threat_blocks_expires ON threat_blocks(expires_at);
+CREATE TABLE IF NOT EXISTS threat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '', level TEXT NOT NULL, rule TEXT NOT NULL, action TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_threat_log_ts ON threat_log(ts);
+CREATE INDEX IF NOT EXISTS idx_threat_log_ip_ts ON threat_log(ip, ts);

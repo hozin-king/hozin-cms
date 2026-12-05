@@ -160,6 +160,18 @@ export async function ensureSchema(env) {
         // detail non-rahasia) — tidak pernah nilai secret/kunci.
         `CREATE TABLE IF NOT EXISTS admin_config_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, aksi TEXT NOT NULL, kunci TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '')`,
         `CREATE INDEX IF NOT EXISTS idx_admin_config_log_ts ON admin_config_log(ts)`,
+        // 5 Des 2026: Perisai — pertahanan berlapis Pyramid of Pain
+        // (threat.js). threat_blocks: daftar blokir (ip/domain/hash/
+        // account) manual + auto (auto-ban kadaluarsa sendiri).
+        // threat_log: HANYA metadata (waktu, IP, level, aturan, aksi,
+        // path, detail non-rahasia) — tidak pernah isi body, password,
+        // atau token. Retensi 30 hari (prune saat panel dibuka).
+        `CREATE TABLE IF NOT EXISTS threat_blocks (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, value TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'manual', created_by TEXT NOT NULL DEFAULT 'admin', created_at INTEGER NOT NULL, expires_at INTEGER)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_threat_blocks_type_value ON threat_blocks(type, value)`,
+        `CREATE INDEX IF NOT EXISTS idx_threat_blocks_expires ON threat_blocks(expires_at)`,
+        `CREATE TABLE IF NOT EXISTS threat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '', level TEXT NOT NULL, rule TEXT NOT NULL, action TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '')`,
+        `CREATE INDEX IF NOT EXISTS idx_threat_log_ts ON threat_log(ts)`,
+        `CREATE INDEX IF NOT EXISTS idx_threat_log_ip_ts ON threat_log(ip, ts)`,
       ];
       // 11 Nov 2026 (performa): DDL dieksekusi via SATU batch, bukan
       // ~30 round-trip D1 berurutan — di isolate dingin tiap round-trip
@@ -216,6 +228,19 @@ export async function ensureSchema(env) {
         env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('cerpen_detect_auto_ban_score', '100')`),
         env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('cerpen_detect_behavior_match', '50')`),
         env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('cerpen_detect_behavior_ban', '80')`),
+        // 5 Des 2026: default Perisai (threat.js) — mode PANTAU (hanya
+        // mencatat, tidak memblokir) sampai admin mengaktifkan ENFORCE.
+        // Nilai mengikuti THREAT_CONFIG_DEFAULTS; yang tersimpan di sini
+        // yang dipakai (panel /kendali/perisai bisa mengubahnya).
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_mode', 'pantau')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_l4_score_block', '40')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_scan_window_ms', '600000')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_scan_probe_limit', '8')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_enum_paths_limit', '5')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_auto_ban_ms', '3600000')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_stuffing_ip_limit', '5')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_stuffing_window_ms', '900000')`),
+        env.DB.prepare(`INSERT OR IGNORE INTO cms_settings (key, value) VALUES ('threat_account_lock_ms', '1800000')`),
         ...pluginDefs.map(p => env.DB.prepare(`INSERT OR IGNORE INTO cms_plugins (id, enabled) VALUES (?, 1)`).bind(p.id)),
       ]);
       const existing = await env.DB.prepare(`SELECT COUNT(*) AS n FROM cms_posts`).first();
