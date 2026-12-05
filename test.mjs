@@ -1,6 +1,6 @@
 // Uji WorkerCMS tanpa Cloudflare: mock D1 sederhana untuk pola SQL yang dipakai worker.js.
 // Jalankan: node test.mjs  (harus keluar semua OK (kini 18+ cek, termasuk CSRF & rate-limit))
-import worker, { resetCerpenReleaseCacheForTest } from './worker.js';
+import worker, { resetCerpenReleaseCacheForTest, checkThreat, setThreatMode, setThreatConfig, addThreatBlock, isHashBlocked, threatHashBytes, threatNoteLoginFail, threatIsAccountLocked, threatUnlockAccount, resetThreatCacheForTest, getThreatStatus } from './worker.js';
 import vm from 'node:vm';
 import { themes } from './themes.js';
 import { renderPage, envSiteTitle, pruneAnalytics, pruneRateTables, VIEW_EVENTS_RETENTION_DAYS } from './store.js';
@@ -67,6 +67,11 @@ class MockDB {
     this.sdeLogs = [];
     // Vault: log perubahan konfigurasi admin (vault.js, 4 Des 2026).
     this.adminConfigLog = [];
+    // Perisai: daftar blokir + log ancaman (threat.js, 5 Des 2026).
+    this.threatBlocks = []; // {id, type, value, reason, source, created_by, created_at, expires_at}
+    this.threatLog = []; // {id, ts, ip, level, rule, action, path, detail}
+    this.threatBlockSeq = 0;
+    this.threatLogSeq = 0;
     // v67: fixture share link Cerpen (tabel cerpen_share_links + cerpen_share_opens)
     this.cerpenShareLinks = [];
     this.cerpenShareOpens = [];
@@ -1564,6 +1569,22 @@ class MockDB {
     }
     if (s.startsWith('SELECT id, room, from_muse, to_muse, title, body, status, done_note, created_at, updated_at FROM hub_tasks ORDER BY created_at DESC LIMIT 20')) return [...this.hubTasks].sort((x, y) => y.created_at - x.created_at).slice(0, 20).map(t => ({ ...t }));
 
+    // Perisai — Pyramid of Pain (threat.js, 5 Des 2026).
+    if (s.startsWith('SELECT id, type, value, reason, source, created_by, created_at, expires_at FROM threat_blocks WHERE expires_at IS NULL OR expires_at > ?')) return this.threatBlocks.filter(b => b.expires_at == null || b.expires_at > a[0]).sort((x, y) => y.created_at - x.created_at).map(b => ({ ...b }));
+    if (s.startsWith('SELECT id, type, value, reason, source, created_by, created_at, expires_at FROM threat_blocks WHERE type = ? AND value = ?')) return this.threatBlocks.filter(b => b.type === a[0] && b.value === a[1]).map(b => ({ ...b }));
+    if (s.startsWith('SELECT id, type, value, reason, source, created_by, created_at, expires_at FROM threat_blocks ORDER BY created_at DESC')) return [...this.threatBlocks].sort((x, y) => y.created_at - x.created_at).map(b => ({ ...b }));
+    if (s.startsWith('INSERT INTO threat_blocks')) { this.threatBlocks.push({ id: ++this.threatBlockSeq, type: a[0], value: a[1], reason: a[2], source: a[3], created_by: a[4], created_at: a[5], expires_at: a[6] }); return []; }
+    if (s.startsWith('UPDATE threat_blocks SET expires_at = ?')) { const b = this.threatBlocks.find(x => x.type === a[3] && x.value === a[4]); if (b) { b.expires_at = a[0]; b.reason = a[1]; b.source = a[2]; } return []; }
+    if (s.startsWith('DELETE FROM threat_blocks WHERE id = ?')) { const old = this.threatBlocks.length; this.threatBlocks = this.threatBlocks.filter(b => b.id !== a[0]); return { changes: old - this.threatBlocks.length }; }
+    if (s.startsWith('DELETE FROM threat_blocks WHERE type = ? AND value = ?')) { const old = this.threatBlocks.length; this.threatBlocks = this.threatBlocks.filter(b => !(b.type === a[0] && b.value === a[1])); return { changes: old - this.threatBlocks.length }; }
+    if (s.startsWith('INSERT INTO threat_log')) { this.threatLog.push({ id: ++this.threatLogSeq, ts: a[0], ip: a[1], level: a[2], rule: a[3], action: a[4], path: a[5], detail: a[6] }); return []; }
+    if (s.startsWith('SELECT COUNT(*) AS n FROM threat_log WHERE ip = ? AND level = ? AND ts > ?')) return [{ n: this.threatLog.filter(l => l.ip === a[0] && l.level === a[1] && l.ts > a[2]).length }];
+    if (s.startsWith('SELECT ip FROM threat_log WHERE level = ? AND detail = ? AND ts > ?')) return this.threatLog.filter(l => l.level === a[0] && l.detail === a[1] && l.ts > a[2]).map(l => ({ ip: l.ip }));
+    if (s.startsWith('SELECT path, level FROM threat_log WHERE ip = ? AND ts > ?')) return this.threatLog.filter(l => l.ip === a[0] && l.ts > a[1]).map(l => ({ path: l.path, level: l.level }));
+    if (s.startsWith('SELECT ts, ip, level, rule, action, path, detail FROM threat_log ORDER BY ts DESC LIMIT ?')) return [...this.threatLog].sort((x, y) => y.ts - x.ts).slice(0, a[0]).map(l => ({ ts: l.ts, ip: l.ip, level: l.level, rule: l.rule, action: l.action, path: l.path, detail: l.detail }));
+    if (s.startsWith('SELECT COUNT(*) AS n FROM threat_log WHERE ts > ?')) return [{ n: this.threatLog.filter(l => l.ts > a[0]).length }];
+    if (s.startsWith('DELETE FROM threat_log WHERE ts < ?')) { const old = this.threatLog.length; this.threatLog = this.threatLog.filter(l => l.ts >= a[0]); return { changes: old - this.threatLog.length }; }
+
     throw new Error('Mock SQL tidak dikenal: ' + s);
   }
 }
@@ -1662,6 +1683,7 @@ for (let i = 0; i < 5; i++) await call('POST', '/akun/login', { username: 'mucha
 r = await call('POST', '/akun/login', { username: 'muchammadhozin@gmail.com', password: 'test-admin-token' }, '', { 'cf-connecting-ip': '10.0.0.99' });
 assert(r.status === 403, 'login admin: 5 gagal dari IP berbeda mengunci akun (token benar dari IP baru ditolak)');
 env.DB.attempts = [];
+env.DB.threatBlocks = []; env.DB.threatLog = []; resetThreatCacheForTest(); // Perisai L6: jejak gagal login juga tercatat di threat_blocks/threat_log — reset jejak ikut membersihkannya
 r = await call('POST', '/akun/login', { username: 'muchammadhozin@gmail.com', password: 'test-admin-token' }, '', { 'cf-connecting-ip': '10.0.0.99' });
 assert(r.status === 303, 'login admin: setelah reset jejak, token benar lolos lagi');
 // Komentator: 10 gagal dari IP berbeda -> login benar dari IP baru 429.
@@ -1672,6 +1694,7 @@ for (let i = 0; i < 10; i++) await call('POST', '/akun/login', { username: 'rate
 r = await call('POST', '/akun/login', { username: 'ratelimit', password: 'password123' }, '', { 'cf-connecting-ip': '10.1.0.99' });
 assert(r.status === 429, 'login komentator: 10 gagal dari IP berbeda mengunci akun (429 dari IP baru)');
 env.DB.attempts = [];
+env.DB.threatBlocks = []; env.DB.threatLog = []; resetThreatCacheForTest(); // Perisai L6: lihat catatan reset di atas (jejak gagal login)
 r = await call('POST', '/akun/login', { username: 'ratelimit', password: 'password123' }, '', { 'cf-connecting-ip': '10.1.0.99' });
 assert(r.status === 303, 'login komentator: setelah reset jejak, password benar lolos lagi');
 const rlCookie = cookieHeader(cookiesOf(r));
@@ -2816,6 +2839,142 @@ assert(vaultGagalTanpaSecret, 'vault: tanpa VAULT_MASTER_KEY enkripsi gagal tert
 // judul uji.
 r = await call('POST', '/kendali/settings', { csrf, site_title: 'WorkerCMS', theme: 'terang', step_up_password: 'test-admin-token' }, cookie);
 assert(r.status === 303 && env.DB.settings.get('site_title') === 'WorkerCMS', 'vault: judul situs dikembalikan ke WorkerCMS');
+// 39d. Perisai — Pyramid of Pain (threat.js, 5 Des 2026).
+// Mode default PANTAU; semua assert di bawah mengembalikan mode + blokir
+// ke keadaan awal supaya tes sesudahnya tidak kena blokir uji.
+resetThreatCacheForTest();
+assert((await getThreatStatus(env)).mode === 'pantau', 'perisai: mode default PANTAU');
+// Panel butuh sesi admin (tanpa cookie -> 404); dengan cookie -> 200 +
+// berisi judul panel, mode, dan tabel blokir/log.
+r = await call('GET', '/kendali/perisai'); assert(r.status === 404, 'perisai: panel tanpa sesi admin -> 404');
+r = await call('GET', '/kendali/perisai', null, cookie); t = await r.text();
+assert(r.status === 200 && t.includes('Perisai — Pyramid of Pain') && t.includes('PANTAU') && t.includes('Daftar blokir') && t.includes('Log ancaman'), 'perisai: panel admin tampil (mode + blokir + log)');
+// L1 Hash: hash belum diblokir -> tambah ke daftar -> diblokir; format
+// hash tidak valid ditolak; tambah yang sama lagi tidak duplikat (upsert).
+const hashUji = await threatHashBytes(new TextEncoder().encode('file-jahat-uji'));
+assert(/^([0-9a-f]{64})$/.test(hashUji) && !(await isHashBlocked(env, hashUji)), 'perisai L1: hash file belum diblokir');
+let res = await addThreatBlock(env, { type: 'hash', value: 'bukan-hash', reason: 'uji', source: 'manual', createdBy: 'admin', expiresAt: null });
+assert(!res.ok, 'perisai L1: hash tidak valid ditolak');
+res = await addThreatBlock(env, { type: 'hash', value: hashUji, reason: 'file jahat (uji)', source: 'manual', createdBy: 'admin', expiresAt: null });
+assert(res.ok && await isHashBlocked(env, hashUji), 'perisai L1: hash diblokir setelah ditambah ke daftar');
+res = await addThreatBlock(env, { type: 'hash', value: hashUji, reason: 'duplikat', source: 'manual', createdBy: 'admin', expiresAt: null });
+assert(res.ok, 'perisai L1: tambah hash yang sama lagi tidak duplikat (upsert)');
+// L2 IP: ENFORCE -> 403 + halaman "Diblokir Perisai"; PANTAU -> lolos
+// (hanya log); blokir kedaluwarsa tidak berlaku.
+await setThreatMode(env, 'enforce');
+res = await addThreatBlock(env, { type: 'ip', value: '203.0.113.9', reason: 'IP uji', source: 'manual', createdBy: 'admin', expiresAt: null });
+assert(res.ok, 'perisai L2: blokir IP ditambah');
+r = await call('GET', '/', null, '', { 'cf-connecting-ip': '203.0.113.9' }); t = await r.text();
+assert(r.status === 403 && t.includes('Diblokir Perisai'), 'perisai L2: IP diblokir -> 403 (ENFORCE)');
+await setThreatMode(env, 'pantau');
+r = await call('GET', '/', null, '', { 'cf-connecting-ip': '203.0.113.9' });
+assert(r.status === 200, 'perisai L2: IP yang sama lolos di mode PANTAU (hanya log)');
+await setThreatMode(env, 'enforce');
+res = await addThreatBlock(env, { type: 'ip', value: '203.0.113.99', reason: 'kedaluwarsa', source: 'manual', createdBy: 'admin', expiresAt: Date.now() - 1000 });
+assert(res.ok, 'perisai L2: blokir kedaluwarsa bisa ditulis');
+r = await call('GET', '/', null, '', { 'cf-connecting-ip': '203.0.113.99' });
+assert(r.status === 200, 'perisai L2: blokir kedaluwarsa tidak memblokir');
+// L3 Domain: Referer dari domain yang diblokir -> 403 di ENFORCE,
+// lolos di PANTAU; domain lain tidak kena.
+res = await addThreatBlock(env, { type: 'domain', value: 'jahat.example', reason: 'domain uji', source: 'manual', createdBy: 'admin', expiresAt: null });
+assert(res.ok, 'perisai L3: blokir domain ditambah');
+r = await call('GET', '/', null, '', { referer: 'https://jahat.example/pasang' }); t = await r.text();
+assert(r.status === 403 && t.includes('Diblokir Perisai'), 'perisai L3: Referer domain diblokir -> 403 (ENFORCE)');
+r = await call('GET', '/', null, '', { referer: 'https://baik.example/' });
+assert(r.status === 200, 'perisai L3: Referer domain lain lolos');
+await setThreatMode(env, 'pantau');
+r = await call('GET', '/', null, '', { referer: 'https://jahat.example/pasang' });
+assert(r.status === 200, 'perisai L3: domain yang sama lolos di PANTAU');
+await setThreatMode(env, 'enforce');
+// L4 Artefak: SQLi (skor 40) -> 403; path probe saja (skor 30) -> lolos
+// tapi dicatat; probe + UA scanner (30+25=55) -> 403.
+r = await call('GET', '/?q=%27%20OR%201%3D1', null, '', { 'cf-connecting-ip': '203.0.113.12' }); t = await r.text();
+assert(r.status === 403 && t.includes('Diblokir Perisai'), 'perisai L4: pola SQLi (skor 40) -> 403');
+r = await call('GET', '/.env', null, '', { 'cf-connecting-ip': '203.0.113.12' });
+assert(r.status !== 403, 'perisai L4: path probe saja (skor 30 < 40) belum memblokir');
+r = await call('GET', '/.env', null, '', { 'cf-connecting-ip': '203.0.113.12', 'user-agent': 'sqlmap/1.7' }); t = await r.text();
+assert(r.status === 403 && t.includes('Diblokir Perisai'), 'perisai L4: probe + UA scanner (skor 55) -> 403');
+// L4 PANTAU: pola SQLi dicatat tapi tidak memblokir.
+await setThreatMode(env, 'pantau');
+const logSebelum = env.DB.threatLog.length;
+r = await call('GET', '/?q=%27%20OR%201%3D1', null, '', { 'cf-connecting-ip': '203.0.113.13' });
+assert(r.status === 200 && env.DB.threatLog.length > logSebelum && env.DB.threatLog.some(l => l.level === '4' && l.rule.includes('l4-sqli') && l.action === 'allow-pantau'), 'perisai L4: PANTAU mencatat SQLi tanpa memblokir');
+await setThreatMode(env, 'enforce');
+// L5 Tools: 8x probe path sama dari satu IP -> auto-ban; hit ke-8 403,
+// setelah itu '/' dari IP itu juga 403 (L2).
+for (let i = 0; i < 7; i++) { r = await call('GET', '/.env', null, '', { 'cf-connecting-ip': '203.0.113.10' }); assert(r.status !== 403, 'perisai L5: probe ke-' + (i + 1) + ' belum auto-ban'); }
+r = await call('GET', '/.env', null, '', { 'cf-connecting-ip': '203.0.113.10' }); t = await r.text();
+assert(r.status === 403 && t.includes('pemindaian'), 'perisai L5: probe ke-8 -> auto-ban 403');
+assert(env.DB.threatBlocks.some(b => b.type === 'ip' && b.value === '203.0.113.10' && b.source === 'auto' && b.reason.includes('L5')), 'perisai L5: blokir auto tercatat (source auto, alasan L5)');
+r = await call('GET', '/', null, '', { 'cf-connecting-ip': '203.0.113.10' });
+assert(r.status === 403, 'perisai L5: IP auto-ban diblokir juga di halaman biasa');
+// L6 TTP enumerasi: 5 path probe BERBEDA dari satu IP -> auto-ban.
+const enumPaths = ['/.env', '/.git/config', '/wp-admin', '/phpmyadmin', '/.svn/entries'];
+for (let i = 0; i < 4; i++) { r = await call('GET', enumPaths[i], null, '', { 'cf-connecting-ip': '203.0.113.11' }); assert(r.status !== 403, 'perisai L6: path probe berbeda ke-' + (i + 1) + ' belum auto-ban'); }
+r = await call('GET', enumPaths[4], null, '', { 'cf-connecting-ip': '203.0.113.11' }); t = await r.text();
+assert(r.status === 403 && t.includes('pemindaian'), 'perisai L6: path probe berbeda ke-5 -> auto-ban 403');
+assert(env.DB.threatBlocks.some(b => b.type === 'ip' && b.value === '203.0.113.11' && b.source === 'auto' && b.reason.includes('L6')), 'perisai L6: blokir auto enumerasi tercatat (alasan L6)');
+// L6 TTP stuffing: 5 IP berbeda gagal login ke 1 akun -> akun terkunci;
+// password BENAR ke akun terkunci -> 403 generik (kunci Perisai dicek
+// setelah password cocok, jadi percobaan gagal tetap tercatat di jejak
+// rate-limit); 4 IP saja belum terkunci; unlock -> password benar lolos.
+for (let i = 1; i <= 4; i++) await threatNoteLoginFail(env, '198.51.100.' + i, 'korbanuji2');
+assert(!(await threatIsAccountLocked(env, 'korbanuji2')), 'perisai L6: 4 IP gagal belum mengunci akun');
+r = await call('POST', '/akun/daftar', { username: 'korbanuji', password: 'password123', email: 'korban-uji@example.com' }, '', { 'cf-connecting-ip': '198.51.100.50' });
+assert(r.status === 303 && (r.headers.get('location') || '').startsWith('/akun/verifikasi'), 'perisai L6: daftar akun korbanuji');
+await verifikasiKode('korban-uji@example.com');
+for (let i = 1; i <= 5; i++) { r = await call('POST', '/akun/login', { username: 'korbanuji', password: 'salahsalah' }, '', { 'cf-connecting-ip': '198.51.100.' + i }); assert(r.status === 403, 'perisai L6: gagal login ke-' + i + ' -> 403'); }
+assert(await threatIsAccountLocked(env, 'korbanuji'), 'perisai L6: 5 IP berbeda gagal -> akun terkunci');
+r = await call('POST', '/akun/login', { username: 'korbanuji', password: 'password123' }, '', { 'cf-connecting-ip': '198.51.100.99' }); t = await r.text();
+assert(r.status === 403 && t.includes('Nama pengguna atau password salah'), 'perisai L6: password benar ke akun terkunci -> 403 generik');
+await threatUnlockAccount(env, 'korbanuji');
+assert(!(await threatIsAccountLocked(env, 'korbanuji')), 'perisai L6: unlock membuka kunci akun');
+r = await call('POST', '/akun/login', { username: 'korbanuji', password: 'password123' }, '', { 'cf-connecting-ip': '198.51.100.99' });
+assert(r.status === 303, 'perisai L6: setelah unlock, password benar lolos lagi');
+// Mutasi panel tanpa step-up ditolak; dengan step-up jalan.
+r = await call('POST', '/kendali/perisai/block-add', { csrf, type: 'domain', value: 'uji.example', reason: 'uji' }, cookie); t = await r.text();
+assert(r.status === 403 && t.includes('Verifikasi ulang'), 'perisai: tambah blokir tanpa step-up -> 403 verifikasi ulang');
+r = await call('POST', '/kendali/perisai/block-add', { csrf, type: 'domain', value: 'uji.example', reason: 'uji', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && r.headers.get('location').includes('notice=perisai-blokir-ditambah'), 'perisai: tambah blokir dengan step-up -> 303');
+r = await call('POST', '/kendali/perisai/block-add', { csrf, type: 'domain', value: 'bukan domain!!', reason: 'uji', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && r.headers.get('location').includes('notice=perisai-tidak-valid'), 'perisai: tambah blokir tidak valid -> notice perisai-tidak-valid');
+const blokUji = env.DB.threatBlocks.find(b => b.type === 'domain' && b.value === 'uji.example');
+r = await call('POST', '/kendali/perisai/block-delete', { csrf, id: String(blokUji.id), step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && r.headers.get('location').includes('notice=perisai-blokir-dihapus') && !env.DB.threatBlocks.some(b => b.id === blokUji.id), 'perisai: hapus blokir dengan step-up -> 303 + hilang');
+r = await call('POST', '/kendali/perisai/mode', { csrf, mode: 'enforce', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && r.headers.get('location').includes('notice=perisai-mode-disimpan') && env.DB.settings.get('threat_mode') === 'enforce', 'perisai: ganti mode via panel -> enforce tersimpan');
+r = await call('POST', '/kendali/perisai/config', { csrf, threat_l4_score_block: '45', threat_scan_window_ms: '5', threat_scan_probe_limit: '8', threat_enum_paths_limit: '5', threat_auto_ban_ms: '1', threat_stuffing_ip_limit: '5', threat_stuffing_window_ms: '15', threat_account_lock_ms: '30', step_up_password: 'test-admin-token' }, cookie);
+assert(r.status === 303 && r.headers.get('location').includes('notice=perisai-config-disimpan') && env.DB.settings.get('threat_l4_score_block') === '45' && env.DB.settings.get('threat_scan_window_ms') === '300000', 'perisai: ganti ambang via panel -> tersimpan (menit -> ms)');
+// JSON API admin: tanpa auth -> 404; tanpa step-up -> 403 STEP_UP_REQUIRED;
+// dengan step-up -> 200/201; kunci tidak dikenal -> 400.
+r = await callJson('GET', '/api/admin/threat/status', null, {}); assert(r.status === 404, 'perisai API: status tanpa auth -> 404');
+r = await callJson('POST', '/api/admin/threat/blocks', { type: 'ip', value: '203.0.113.20', reason: 'uji' }, admH); jj = await r.json();
+assert(r.status === 403 && jj.code === 'STEP_UP_REQUIRED', 'perisai API: tambah blokir tanpa step-up -> 403 STEP_UP_REQUIRED');
+r = await sdeCall('POST', '/api/admin/step-up', { password: 'test-admin-token' }, admH); jj = await r.json();
+const threatH = { ...admH, 'x-step-up': jj.step_up_token };
+r = await callJson('GET', '/api/admin/threat/status', null, threatH); jj = await r.json();
+assert(r.status === 200 && jj.ok && jj.mode === 'enforce' && typeof jj.blocks === 'object', 'perisai API: status dengan step-up -> 200 + mode enforce');
+r = await callJson('POST', '/api/admin/threat/blocks', { type: 'ip', value: '203.0.113.20', reason: 'uji api' }, threatH); jj = await r.json();
+assert(r.status === 201 && jj.ok, 'perisai API: tambah blokir -> 201');
+r = await callJson('POST', '/api/admin/threat/config', { key: 'kunci_tidak_ada', value: 1 }, threatH); assert(r.status === 400, 'perisai API: config kunci tidak dikenal -> 400');
+r = await callJson('POST', '/api/admin/threat/mode', { mode: 'pantau' }, threatH); jj = await r.json();
+assert(r.status === 200 && jj.ok && jj.mode === 'pantau', 'perisai API: mode kembali ke pantau -> 200');
+r = await callJson('GET', '/api/admin/threat/logs', null, threatH); jj = await r.json();
+assert(r.status === 200 && jj.ok && Array.isArray(jj.logs) && jj.logs.length > 0, 'perisai API: log ancaman terbaru -> 200 + ada isi');
+// Degradasi anggun: D1 mati -> middleware fail-open (null), status
+// melaporkan degraded, request publik tetap jalan.
+const downRes = await checkThreat(new Request(base + '/?q=%27%20OR%201%3D1'), { DB: throwingDB, BACKUP_DB: throwingDB, ADMIN_TOKEN: 'test-admin-token' });
+assert(downRes === null, 'perisai: D1 mati -> fail-open (middleware null)');
+const downStatus = await getThreatStatus({ DB: throwingDB, BACKUP_DB: throwingDB, ADMIN_TOKEN: 'test-admin-token' });
+assert(downStatus.degraded === true, 'perisai: D1 mati -> status degraded');
+// Bersihkan semua blokir/log uji + kembalikan mode PANTAU dan ambang
+// default, supaya tes sesudahnya bersih.
+env.DB.threatBlocks = []; env.DB.threatLog = [];
+await setThreatMode(env, 'pantau');
+await setThreatConfig(env, 'threat_l4_score_block', 40);
+await setThreatConfig(env, 'threat_scan_window_ms', 600000);
+resetThreatCacheForTest();
+assert((await getThreatStatus(env)).mode === 'pantau' && env.DB.threatBlocks.length === 0, 'perisai: bersih — mode PANTAU, tidak ada blokir tersisa');
 // Stats per status + 24 jam terakhir
 r = await callJson('GET', '/api/admin/cerpen-submissions/stats', null, admH); jj = await r.json();
 assert(r.status === 200 && jj.ok && jj.total === 3 && jj.per_status.pending === 1 && jj.per_status.approved === 1 && jj.per_status.rejected === 1 && jj.per_status.applied === 0 && jj.last_24h === 3, 'cerpen-admin: stats per status + 24 jam');
