@@ -333,6 +333,17 @@ a.adm-stat:hover{border-color:rgba(59,130,246,.5)}
 .adm-row-meta{font-size:13px;opacity:.68;margin-top:3px;line-height:1.5;overflow-wrap:break-word}
 .adm-edit{flex:none;font-size:13px;font-weight:700;color:#3b82f6;text-decoration:none;padding:7px 12px;border-radius:999px;background:rgba(59,130,246,.12);white-space:nowrap}
 .card{border-radius:14px;box-shadow:0 4px 18px rgba(0,0,0,.10)}
+/* Skeleton loading / anti-layout-shift (CLS): tempat konten yang dimuat
+   belakangan disiapkan seukuran aslinya, jadi UI tidak loncat saat data
+   muncul. Dipakai kartu Status Server + halaman /uptime. */
+img{max-width:100%;height:auto}
+.skl{position:relative;overflow:hidden;background:rgba(128,128,128,.18);border-radius:8px;color:transparent!important;user-select:none}
+.skl::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.22),transparent);transform:translateX(-100%);animation:skl-shimmer 1.4s infinite}
+@keyframes skl-shimmer{to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){.skl::after{animation:none}}
+.skl-line{display:block;height:1em;margin:.15em 0}
+.skl-fade{transition:opacity .35s ease}
+[aria-busy="true"] .skl-fade{opacity:.55}
 .card h3{margin:0 0 12px;font-size:17px}
 button{font:inherit;background:#3b82f6;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700;min-height:44px;cursor:pointer}
 form[action$="/delete"] button{background:#dc2626}
@@ -4502,7 +4513,7 @@ async function handleFetch(request, env, ctx) {
         const total = Number((row && row.c) || 0);
         const avg = (total / 30).toLocaleString('id-ID', { maximumFractionDigits: 1 });
         avgVisits = `<p style="font-size:42px;font-weight:800;line-height:1;margin:14px 0 2px">${avg}</p><p style="margin:0;color:#5f6b7a">kunjungan per hari (rata-rata)</p><p class="meta" style="margin-top:14px">Total ${total} kunjungan tercatat dalam 30 hari terakhir.</p>`;
-      } catch (e) { avgVisits = '<p class="meta">Rata-rata kunjungan tidak bisa dimuat saat ini.</p>'; }
+      } catch (e) { avgVisits = '<div style="min-height:96px;display:flex;align-items:center;justify-content:center"><p class="meta" style="margin:0">Rata-rata kunjungan tidak bisa dimuat saat ini.</p></div>'; }
       // Warna busur per negara penyerang: 12 warna beda, ditentukan dari
       // kode negara (deterministik — negara yang sama selalu warna sama,
       // di globe maupun di daftar).
@@ -4726,52 +4737,65 @@ requestAnimationFrame(draw);
             const startWib = new Date(startMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
             const cdRows = STOPWATCH_EVENTS.map(ev => {
               const ms = nextEventMs(ev, Date.now());
-              return `<div style="display:flex;justify-content:space-between;gap:8px;margin:6px 0"><span style="text-align:left">${esc(ev.title)}</span><b data-cd="${ms}" style="white-space:nowrap">…</b></div>`;
+              return `<div style="display:flex;justify-content:space-between;gap:8px;margin:6px 0"><span style="text-align:left">${esc(ev.title)}</span><b data-cd="${ms}" class="skl" style="white-space:nowrap;display:inline-block;min-width:11ch;text-align:right;font-variant-numeric:tabular-nums">000d 00h 00m 00s</b></div>`;
             }).join('');
-            stopwatchCard = `<div class="card" style="margin-top:16px;padding:28px 20px;text-align:center"><p class="meta" style="margin:0 0 4px">Stopwatch Abadi — sama seperti aplikasi Hozin Tools</p><h2 style="margin:0 0 4px">⏱ Stopwatch Abadi</h2><p id="eternal-sub" class="meta" style="margin:0">…</p><p id="eternal-timer" style="font-family:monospace;font-size:34px;font-weight:800;line-height:1.3;margin:10px 0;color:#0284c7;white-space:pre-line">${esc(formatStopwatch(Date.now() - startMs, false))}</p><p><button type="button" id="eternal-mode">Mode Detail</button></p><p class="meta">Mulai ${esc(startWib)} WIB · dihitung dari database stopwatch</p><h3 style="margin:18px 0 6px;font-size:15px">Countdown Hari Besar &amp; Event</h3>${cdRows}</div><script>(function(){var start=${startMs};var detailed=false;var el=document.getElementById('eternal-timer');var sub=document.getElementById('eternal-sub');var btn=document.getElementById('eternal-mode');function pad2(n){return String(n).padStart(2,'0')}function fmt(ms){var e=Math.max(0,ms);if(!detailed){var ts=Math.floor(e/1000);var h=Math.floor(ts/3600),m=Math.floor(ts%3600/60),s=ts%60,cs=Math.floor(e%1000/10);return String(h).padStart(3,'0')+':'+pad2(m)+':'+pad2(s)+'.'+pad2(cs)}var sec=Math.floor(e/1000),min=Math.floor(sec/60),hr=Math.floor(min/60),d=Math.floor(hr/24);var wk=Math.floor(d/7),mo=Math.floor(d/30),yr=Math.floor(d/365);var parts=[];if(yr>0)parts.push(yr+' Thn');if(mo>0||yr>0)parts.push((mo%12)+' Bln');if(wk>0||mo>0||yr>0)parts.push(wk+' Mgg');if(d>0||wk>0||mo>0||yr>0)parts.push((d%30)+' Hari');return (parts.length?parts.join(' ')+'\\n':'')+pad2(hr%24)+':'+pad2(min%60)+':'+pad2(sec%60)+'.'+String(e%1000).padStart(3,'0')}function tick(){var e=Date.now()-start;el.textContent=fmt(e);sub.textContent=detailed?'Rincian Akumulasi Waktu:':Math.floor(e/3600000)+' Jam +'}btn.onclick=function(){detailed=!detailed;btn.textContent=detailed?'Mode Digital':'Mode Detail';tick()};setInterval(tick,50);tick();function tickCd(){var now=Date.now();document.querySelectorAll('[data-cd]').forEach(function(b){var diff=Math.max(0,Number(b.getAttribute('data-cd'))-now);var d=Math.floor(diff/86400000),h=Math.floor(diff/3600000)%24,m=Math.floor(diff/60000)%60,s=Math.floor(diff/1000)%60;b.textContent=d+'d '+h+'h '+m+'m '+s+'s'})}setInterval(tickCd,1000);tickCd();})();<\/script>`;
+            stopwatchCard = `<div class="card" style="margin-top:16px;padding:28px 20px;text-align:center"><p class="meta" style="margin:0 0 4px">Stopwatch Abadi — sama seperti aplikasi Hozin Tools</p><h2 style="margin:0 0 4px">⏱ Stopwatch Abadi</h2><p id="eternal-sub" class="meta" style="margin:0;min-height:1.5em">…</p><p id="eternal-timer" style="font-family:monospace;font-size:34px;font-weight:800;line-height:1.3;margin:10px 0;color:#0284c7;white-space:pre-line;min-height:44px;font-variant-numeric:tabular-nums">${esc(formatStopwatch(Date.now() - startMs, false))}</p><p><button type="button" id="eternal-mode">Mode Detail</button></p><p class="meta">Mulai ${esc(startWib)} WIB · dihitung dari database stopwatch</p><h3 style="margin:18px 0 6px;font-size:15px">Countdown Hari Besar &amp; Event</h3>${cdRows}</div><script>(function(){var start=${startMs};var detailed=false;var el=document.getElementById('eternal-timer');var sub=document.getElementById('eternal-sub');var btn=document.getElementById('eternal-mode');function pad2(n){return String(n).padStart(2,'0')}function fmt(ms){var e=Math.max(0,ms);if(!detailed){var ts=Math.floor(e/1000);var h=Math.floor(ts/3600),m=Math.floor(ts%3600/60),s=ts%60,cs=Math.floor(e%1000/10);return String(h).padStart(3,'0')+':'+pad2(m)+':'+pad2(s)+'.'+pad2(cs)}var sec=Math.floor(e/1000),min=Math.floor(sec/60),hr=Math.floor(min/60),d=Math.floor(hr/24);var wk=Math.floor(d/7),mo=Math.floor(d/30),yr=Math.floor(d/365);var parts=[];if(yr>0)parts.push(yr+' Thn');if(mo>0||yr>0)parts.push((mo%12)+' Bln');if(wk>0||mo>0||yr>0)parts.push(wk+' Mgg');if(d>0||wk>0||mo>0||yr>0)parts.push((d%30)+' Hari');return (parts.length?parts.join(' ')+'\\n':'')+pad2(hr%24)+':'+pad2(min%60)+':'+pad2(sec%60)+'.'+String(e%1000).padStart(3,'0')}function tick(){var e=Date.now()-start;el.textContent=fmt(e);sub.textContent=detailed?'Rincian Akumulasi Waktu:':Math.floor(e/3600000)+' Jam +'}btn.onclick=function(){detailed=!detailed;btn.textContent=detailed?'Mode Digital':'Mode Detail';tick()};setInterval(tick,50);tick();function tickCd(){var now=Date.now();document.querySelectorAll('[data-cd]').forEach(function(b){var diff=Math.max(0,Number(b.getAttribute('data-cd'))-now);var d=Math.floor(diff/86400000),h=Math.floor(diff/3600000)%24,m=Math.floor(diff/60000)%60,s=Math.floor(diff/1000)%60;b.classList.remove('skl');b.textContent=d+'d '+h+'h '+m+'m '+s+'s'})}setInterval(tickCd,1000);tickCd();})();<\/script>`;
           }
         }
       } catch (e) { stopwatchCard = ''; }
       // Kartu Status Server (mesin Linux Muse) — data live dari status.hozinking.my.id
       // Ditempel di worker.js halaman /uptime, sesudah stopwatchCard, sebelum kartu kunjungan.
-      const serverCard = `<div class="card" style="margin-top:16px;padding:28px 20px;text-align:center">
-      <p style="margin:0 0 10px"><span id="srv-badge" style="display:inline-block;padding:6px 16px;border-radius:999px;background:#64748b;color:#fff;font-weight:700;font-size:15px">● Memeriksa…</span></p>
+      // Skeleton loading: semua nilai live disiapkan seukuran aslinya
+      // (placeholder shimmer + min-height/min-width + tabular-nums),
+      // jadi kartu tidak loncat saat data fetch muncul (anti-CLS).
+      const sklVal = (id, w) => `<b id="${id}" class="skl skl-fade" style="display:block;min-height:1.5em;max-width:${w}">Memuat…</b>`;
+      const serverCard = `<div class="card" id="srv-card" aria-busy="true" style="margin-top:16px;padding:28px 20px;text-align:center">
+      <p style="margin:0 0 10px;min-height:33px"><span id="srv-badge" style="display:inline-block;min-width:150px;padding:6px 16px;border-radius:999px;background:#64748b;color:#fff;font-weight:700;font-size:15px">● Memeriksa…</span></p>
       <h2 style="margin:6px 0 4px">Status Server</h2>
-      <p id="srv-uptime" style="font-family:monospace;font-size:34px;font-weight:800;margin:10px 0;color:#0284c7">…</p>
+      <p id="srv-uptime" class="skl skl-fade" style="font-family:monospace;font-size:34px;font-weight:800;line-height:1.3;margin:10px auto;color:#0284c7;min-height:44px;max-width:340px;font-variant-numeric:tabular-nums">00 : 00 : 00</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;text-align:left;margin-top:14px">
-      <div>Boot sejak<b id="srv-boot" style="display:block">…</b></div>
-      <div>Restart tercatat<b id="srv-restarts" style="display:block">…</b></div>
-      <div>CPU<b id="srv-cpu" style="display:block">…</b></div>
-      <div>RAM<b id="srv-ram" style="display:block">…</b></div>
-      <div>Load<b id="srv-load" style="display:block">…</b></div>
-      <div>Disk<b id="srv-disk" style="display:block">…</b></div></div>
-      <canvas id="srv-chart" width="700" height="160" style="width:100%;height:160px;margin-top:16px"></canvas>
-      <p class="meta">Grafik CPU (biru) &amp; RAM (hijau) · <a href="https://status.hozinking.my.id/">status.hozinking.my.id</a></p></div>
+      <div>Boot sejak${sklVal('srv-boot','100%')}</div>
+      <div>Restart tercatat${sklVal('srv-restarts','90px')}</div>
+      <div>CPU${sklVal('srv-cpu','80px')}</div>
+      <div>RAM${sklVal('srv-ram','80px')}</div>
+      <div>Load${sklVal('srv-load','150px')}</div>
+      <div>Disk${sklVal('srv-disk','130px')}</div></div>
+      <div class="skl" id="srv-chart-wrap" style="height:160px;margin-top:16px;border-radius:10px"><canvas id="srv-chart" width="700" height="160" class="skl-fade" style="width:100%;height:160px;display:block"></canvas></div>
+      <p class="meta" style="min-height:1.5em">Grafik CPU (biru) &amp; RAM (hijau) · <a href="https://status.hozinking.my.id/">status.hozinking.my.id</a></p></div>
       <script>(function(){
       var fmt=function(t){return new Date(t*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB'};
       var boot=0;
+      function setVal(id,txt){var el=document.getElementById(id);el.classList.remove('skl');el.style.maxWidth='';el.textContent=txt}
       function tick(){if(!boot)return;var s=Math.floor(Date.now()/1000-boot);
-       document.getElementById('srv-uptime').textContent=String(Math.floor(s/3600)).padStart(2,'0')+' : '+String(Math.floor(s%3600/60)).padStart(2,'0')+' : '+String(s%60).padStart(2,'0')}
+       setVal('srv-uptime',String(Math.floor(s/3600)).padStart(2,'0')+' : '+String(Math.floor(s%3600/60)).padStart(2,'0')+' : '+String(s%60).padStart(2,'0'))}
       function load(){fetch('https://status.hozinking.my.id/api/status').then(function(r){return r.json()}).then(function(d){
        boot=d.boot_time;
        var b=document.getElementById('srv-badge');b.textContent='● Online';b.style.background='#22c55e';
-       document.getElementById('srv-boot').textContent=fmt(d.boot_time);
-       document.getElementById('srv-restarts').textContent=d.restart_count+' kali';
-       document.getElementById('srv-cpu').textContent=d.current.cpu+'%';
-       document.getElementById('srv-ram').textContent=d.current.ram+'%';
-       document.getElementById('srv-load').textContent=d.current.load.join(' / ');
-       document.getElementById('srv-disk').textContent=d.current.disk+'% terpakai';
+       setVal('srv-boot',fmt(d.boot_time));
+       setVal('srv-restarts',d.restart_count+' kali');
+       setVal('srv-cpu',d.current.cpu+'%');
+       setVal('srv-ram',d.current.ram+'%');
+       setVal('srv-load',d.current.load.join(' / '));
+       setVal('srv-disk',d.current.disk+'% terpakai');
+       document.getElementById('srv-chart-wrap').classList.remove('skl');
+       document.getElementById('srv-card').setAttribute('aria-busy','false');
        var c=document.getElementById('srv-chart'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
        [['cpu','#38bdf8'],['ram','#22c55e']].forEach(function(pair){
         var h=d.history;if(h.length<2)return;x.strokeStyle=pair[1];x.lineWidth=2;x.beginPath();
         h.forEach(function(p,i){var px=i/(h.length-1)*c.width,py=c.height-5-Math.min(p[pair[0]],100)/100*(c.height-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()});
        tick();
-      }).catch(function(){var b=document.getElementById('srv-badge');b.textContent='● Offline';b.style.background='#dc2626'})}
+      }).catch(function(){var b=document.getElementById('srv-badge');b.textContent='● Offline';b.style.background='#dc2626';
+       ['srv-uptime','srv-boot','srv-restarts','srv-cpu','srv-ram','srv-load','srv-disk'].forEach(function(id){setVal(id,'—')});
+       document.getElementById('srv-chart-wrap').classList.remove('skl');
+       document.getElementById('srv-card').setAttribute('aria-busy','false')})}
       load();setInterval(load,10000);setInterval(tick,250);
       })();<\/script>`;
       
-      const content = `<div class="card" style="text-align:center;padding:28px 20px"><p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 16px;border-radius:999px;background:#22c55e;color:#fff;font-weight:700;font-size:15px">● Online</span></p><h2 style="margin:6px 0 4px">Status Situs</h2><p style="font-size:42px;font-weight:800;line-height:1;margin:14px 0 2px">${days}</p><p style="margin:0 0 16px;color:#5f6b7a">hari berjalan</p><p style="margin:0">Online sejak 1 Januari 2024</p><p class="meta" style="margin-top:14px">Terakhir diperiksa: ${esc(checkedWib)} WIB (waktu halaman ini dibuka).</p><p class="meta">Catatan: halaman ini menunjukkan keterjangkauan saat ini, bukan riwayat uptime persen — tidak ada angka persen yang diklaim tanpa data monitoring.</p></div>${stopwatchCard}${serverCard}<div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Kunjungan tercatat — 30 hari terakhir</h2><p class="meta" style="margin:0 0 14px">Rata-rata kunjungan harian (dari log kunjungan situs). Bukan persentase uptime — situs ini tidak punya monitoring eksternal.</p>${avgVisits}</div><div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Peta serangan &amp; aktivitas diblokir</h2><p class="meta" style="margin:0 0 14px">Seret globe untuk memutar. Ketuk titik untuk melihat detail serangan. Warna busur = negara penyerang (tiap negara warnanya beda). Semua busur menuju hozinking.my.id.</p><p class="meta">${esc(globeNote)}</p><p class="meta" id="feed-status">${esc(feedStatus)}</p><canvas id="attack-globe" style="width:100%;height:300px;display:block"></canvas><p class="meta" id="globe-detail">Ketuk titik di globe untuk melihat detail serangan.</p><ul style="margin:14px 0 0;padding-left:20px">${globeList}</ul>${feedListHtml}</div><script>${globeScript}</script><p><a class="read-more" href="/">← Beranda</a></p>`;
-      return html(await renderPage(env, 'Status Situs', content, { pageUrl: url.origin + '/uptime' }), 200);
+      const content = `<div class="card" style="text-align:center;padding:28px 20px"><p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 16px;border-radius:999px;background:#22c55e;color:#fff;font-weight:700;font-size:15px">● Online</span></p><h2 style="margin:6px 0 4px">Status Situs</h2><p style="font-size:42px;font-weight:800;line-height:1;margin:14px 0 2px">${days}</p><p style="margin:0 0 16px;color:#5f6b7a">hari berjalan</p><p style="margin:0">Online sejak 1 Januari 2024</p><p class="meta" style="margin-top:14px">Terakhir diperiksa: ${esc(checkedWib)} WIB (waktu halaman ini dibuka).</p><p class="meta">Catatan: halaman ini menunjukkan keterjangkauan saat ini, bukan riwayat uptime persen — tidak ada angka persen yang diklaim tanpa data monitoring.</p></div>${stopwatchCard}${serverCard}<div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Kunjungan tercatat — 30 hari terakhir</h2><p class="meta" style="margin:0 0 14px">Rata-rata kunjungan harian (dari log kunjungan situs). Bukan persentase uptime — situs ini tidak punya monitoring eksternal.</p>${avgVisits}</div><div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Peta serangan &amp; aktivitas diblokir</h2><p class="meta" style="margin:0 0 14px">Seret globe untuk memutar. Ketuk titik untuk melihat detail serangan. Warna busur = negara penyerang (tiap negara warnanya beda). Semua busur menuju hozinking.my.id.</p><p class="meta">${esc(globeNote)}</p><p class="meta" id="feed-status" style="min-height:1.5em">${esc(feedStatus)}</p><div class="skl" style="height:300px;border-radius:10px"><canvas id="attack-globe" style="width:100%;height:300px;display:block"></canvas></div><p class="meta" id="globe-detail" style="min-height:1.5em">Ketuk titik di globe untuk melihat detail serangan.</p><ul style="margin:14px 0 0;padding-left:20px">${globeList}</ul>${feedListHtml}</div><script>${globeScript}</script><p><a class="read-more" href="/">← Beranda</a></p>`;
+      // CSP halaman ini saja: izinkan fetch data live kartu Status Server
+      // ke status.hozinking.my.id (CSP bawaan default-src 'self' tanpa
+      // connect-src memblokirnya -> kartu tampil Offline).
+      return html(await renderPage(env, 'Status Situs', content, { pageUrl: url.origin + '/uptime' }), 200, { 'content-security-policy': "default-src 'self'; connect-src 'self' https://status.hozinking.my.id; img-src 'self' https: data:; media-src 'self' https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" });
     }
 
     // ---- Halaman statis: Kebijakan Privasi + Tentang (21 Nov 2026) ----
