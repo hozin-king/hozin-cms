@@ -4732,7 +4732,45 @@ requestAnimationFrame(draw);
           }
         }
       } catch (e) { stopwatchCard = ''; }
-      const content = `<div class="card" style="text-align:center;padding:28px 20px"><p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 16px;border-radius:999px;background:#22c55e;color:#fff;font-weight:700;font-size:15px">● Online</span></p><h2 style="margin:6px 0 4px">Status Situs</h2><p style="font-size:42px;font-weight:800;line-height:1;margin:14px 0 2px">${days}</p><p style="margin:0 0 16px;color:#5f6b7a">hari berjalan</p><p style="margin:0">Online sejak 1 Januari 2024</p><p class="meta" style="margin-top:14px">Terakhir diperiksa: ${esc(checkedWib)} WIB (waktu halaman ini dibuka).</p><p class="meta">Catatan: halaman ini menunjukkan keterjangkauan saat ini, bukan riwayat uptime persen — tidak ada angka persen yang diklaim tanpa data monitoring.</p></div>${stopwatchCard}<div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Kunjungan tercatat — 30 hari terakhir</h2><p class="meta" style="margin:0 0 14px">Rata-rata kunjungan harian (dari log kunjungan situs). Bukan persentase uptime — situs ini tidak punya monitoring eksternal.</p>${avgVisits}</div><div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Peta serangan &amp; aktivitas diblokir</h2><p class="meta" style="margin:0 0 14px">Seret globe untuk memutar. Ketuk titik untuk melihat detail serangan. Warna busur = negara penyerang (tiap negara warnanya beda). Semua busur menuju hozinking.my.id.</p><p class="meta">${esc(globeNote)}</p><p class="meta" id="feed-status">${esc(feedStatus)}</p><canvas id="attack-globe" style="width:100%;height:300px;display:block"></canvas><p class="meta" id="globe-detail">Ketuk titik di globe untuk melihat detail serangan.</p><ul style="margin:14px 0 0;padding-left:20px">${globeList}</ul>${feedListHtml}</div><script>${globeScript}</script><p><a class="read-more" href="/">← Beranda</a></p>`;
+      // Kartu Status Server (mesin Linux Muse) — data live dari status.hozinking.my.id
+      // Ditempel di worker.js halaman /uptime, sesudah stopwatchCard, sebelum kartu kunjungan.
+      const serverCard = `<div class="card" style="margin-top:16px;padding:28px 20px;text-align:center">
+      <p style="margin:0 0 10px"><span id="srv-badge" style="display:inline-block;padding:6px 16px;border-radius:999px;background:#64748b;color:#fff;font-weight:700;font-size:15px">● Memeriksa…</span></p>
+      <h2 style="margin:6px 0 4px">Status Server</h2>
+      <p id="srv-uptime" style="font-family:monospace;font-size:34px;font-weight:800;margin:10px 0;color:#0284c7">…</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;text-align:left;margin-top:14px">
+      <div>Boot sejak<b id="srv-boot" style="display:block">…</b></div>
+      <div>Restart tercatat<b id="srv-restarts" style="display:block">…</b></div>
+      <div>CPU<b id="srv-cpu" style="display:block">…</b></div>
+      <div>RAM<b id="srv-ram" style="display:block">…</b></div>
+      <div>Load<b id="srv-load" style="display:block">…</b></div>
+      <div>Disk<b id="srv-disk" style="display:block">…</b></div></div>
+      <canvas id="srv-chart" width="700" height="160" style="width:100%;height:160px;margin-top:16px"></canvas>
+      <p class="meta">Grafik CPU (biru) &amp; RAM (hijau) · <a href="https://status.hozinking.my.id/">status.hozinking.my.id</a></p></div>
+      <script>(function(){
+      var fmt=function(t){return new Date(t*1000).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' WIB'};
+      var boot=0;
+      function tick(){if(!boot)return;var s=Math.floor(Date.now()/1000-boot);
+       document.getElementById('srv-uptime').textContent=String(Math.floor(s/3600)).padStart(2,'0')+' : '+String(Math.floor(s%3600/60)).padStart(2,'0')+' : '+String(s%60).padStart(2,'0')}
+      function load(){fetch('https://status.hozinking.my.id/api/status').then(function(r){return r.json()}).then(function(d){
+       boot=d.boot_time;
+       var b=document.getElementById('srv-badge');b.textContent='● Online';b.style.background='#22c55e';
+       document.getElementById('srv-boot').textContent=fmt(d.boot_time);
+       document.getElementById('srv-restarts').textContent=d.restart_count+' kali';
+       document.getElementById('srv-cpu').textContent=d.current.cpu+'%';
+       document.getElementById('srv-ram').textContent=d.current.ram+'%';
+       document.getElementById('srv-load').textContent=d.current.load.join(' / ');
+       document.getElementById('srv-disk').textContent=d.current.disk+'% terpakai';
+       var c=document.getElementById('srv-chart'),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);
+       [['cpu','#38bdf8'],['ram','#22c55e']].forEach(function(pair){
+        var h=d.history;if(h.length<2)return;x.strokeStyle=pair[1];x.lineWidth=2;x.beginPath();
+        h.forEach(function(p,i){var px=i/(h.length-1)*c.width,py=c.height-5-Math.min(p[pair[0]],100)/100*(c.height-10);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()});
+       tick();
+      }).catch(function(){var b=document.getElementById('srv-badge');b.textContent='● Offline';b.style.background='#dc2626'})}
+      load();setInterval(load,10000);setInterval(tick,250);
+      })();<\/script>`;
+      
+      const content = `<div class="card" style="text-align:center;padding:28px 20px"><p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 16px;border-radius:999px;background:#22c55e;color:#fff;font-weight:700;font-size:15px">● Online</span></p><h2 style="margin:6px 0 4px">Status Situs</h2><p style="font-size:42px;font-weight:800;line-height:1;margin:14px 0 2px">${days}</p><p style="margin:0 0 16px;color:#5f6b7a">hari berjalan</p><p style="margin:0">Online sejak 1 Januari 2024</p><p class="meta" style="margin-top:14px">Terakhir diperiksa: ${esc(checkedWib)} WIB (waktu halaman ini dibuka).</p><p class="meta">Catatan: halaman ini menunjukkan keterjangkauan saat ini, bukan riwayat uptime persen — tidak ada angka persen yang diklaim tanpa data monitoring.</p></div>${stopwatchCard}${serverCard}<div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Kunjungan tercatat — 30 hari terakhir</h2><p class="meta" style="margin:0 0 14px">Rata-rata kunjungan harian (dari log kunjungan situs). Bukan persentase uptime — situs ini tidak punya monitoring eksternal.</p>${avgVisits}</div><div class="card" style="margin-top:16px;padding:20px"><h2 style="margin:0 0 4px">Peta serangan &amp; aktivitas diblokir</h2><p class="meta" style="margin:0 0 14px">Seret globe untuk memutar. Ketuk titik untuk melihat detail serangan. Warna busur = negara penyerang (tiap negara warnanya beda). Semua busur menuju hozinking.my.id.</p><p class="meta">${esc(globeNote)}</p><p class="meta" id="feed-status">${esc(feedStatus)}</p><canvas id="attack-globe" style="width:100%;height:300px;display:block"></canvas><p class="meta" id="globe-detail">Ketuk titik di globe untuk melihat detail serangan.</p><ul style="margin:14px 0 0;padding-left:20px">${globeList}</ul>${feedListHtml}</div><script>${globeScript}</script><p><a class="read-more" href="/">← Beranda</a></p>`;
       return html(await renderPage(env, 'Status Situs', content, { pageUrl: url.origin + '/uptime' }), 200);
     }
 
