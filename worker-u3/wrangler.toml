@@ -1,0 +1,16 @@
+name = "hozin-notes-u3"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+# Var biasa (BUKAN rahasia): endpoint, bucket, region U3 Altare.
+[vars]
+U3_ENDPOINT = "https://u3.altare.global"
+U3_BUCKET = "catatan"
+U3_REGION = "auto"
+
+# Kunci U3 TIDAK ditulis di sini dan tidak di repo/APK.
+# Pasang sebagai secret Worker (nilainya hanya di Cloudflare):
+#   wrangler secret put U3_ACCESS_KEY_ID
+#   wrangler secret put U3_SECRET_ACCESS_KEY
+# Pakai kunci BARU: kunci yang pernah tampil di tangkapan layar chat
+# harus dihapus di konsol Altare dan diganti, jangan dipakai lagi.
