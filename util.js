@@ -239,6 +239,9 @@ export function sanitizeHtml(input) {
     s = s.replace(new RegExp('<' + tag + '\\b[^>]*\\/?>', 'gi'), '');
   }
 } while (s !== prevPass);
+  // Sisa iframe hasil sambungan nested dibuang tuntas sampai stabil;
+  // embed sah sudah jadi token tanpa tag, jadi tidak ikut terbuang.
+  { let prev; do { prev = s; s = s.replace(/<iframe\b[^>]*>([\s\S]*?)<\/iframe\b[^>]*>/gi, ''); s = s.replace(/<iframe\b[^>]*\/?>/gi, ''); } while (s !== prev); }
   s = s.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (whole, tagName, attrs) => {
     const tag = tagName.toLowerCase();
     const closing = whole.startsWith('</');

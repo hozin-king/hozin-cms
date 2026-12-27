@@ -1993,7 +1993,7 @@ r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admi
 assert(r.status === 303, 'pengaturan foto + iklan tersimpan');
 r = await call('GET', '/'); t = await r.text();
 assert(t.includes('https://x.test/avatar.png'), 'header: foto profil tampil bila diisi');
-assert(t.includes('Iklan') && t.includes('https://x.test/banner.png') && t.includes('https://x.test/promo'), 'beranda: slot iklan tampil bila diisi');
+assert(t.includes('Iklan') && /["']https:\/\/x\.test\/banner\.png["']/.test(t) && /["']https:\/\/x\.test\/promo["']/.test(t), 'beranda: slot iklan tampil bila diisi');
 r = await call('GET', '/post/' + sampul.slug); t = await r.text();
 assert(t.includes('https://x.test/banner.png'), 'detail post: slot iklan tampil di bawah isi');
 // URL aneh dibersihkan, tidak tampil
@@ -2043,7 +2043,7 @@ r = await call('POST', '/kendali/comments/approve', { csrf, id: String(commentId
 // 19. Ikon mata animasi sinkron WIB (perintah pemilik 30 Okt 2026 12:31)
 // Bukan emoji; SVG + keyframes kedip 4 detik + footer script sinkron fase
 r = await call('GET', '/'); t = await r.text();
-assert(t.includes('class="view-eye"') && t.includes('eye-blink') && t.includes('@keyframes eyeBlink') && t.includes('Date.now() % 4000'), 'mata: SVG animasi kedip sinkron jam dinding, bukan emoji');
+assert(t.includes('class="view-eye"') && t.includes('eye-blink') && t.includes('@keyframes eyeBlink') && /Date\.now\(\)\s*%\s*(?:4000|4e3)\b/.test(t), 'mata: SVG animasi kedip sinkron jam dinding, bukan emoji');
 assert(t.includes('viewBox="0 0 32 28"') && t.includes('width:22px'), 'mata: bentuk bulat terbuka, bukan sipit, dan ukuran lebih besar');
 assert(!t.includes('👁'), 'mata: tidak ada emoji mata di halaman mana pun');
 // 20. URL post profesional + sitemap + AdSense + plugin keamanan
@@ -2068,7 +2068,7 @@ r = await call('GET', '/bio'); t = await r.text();
 assert(t.includes('Link donasi segera hadir'), 'bio: tanpa link donasi, tombol segera hadir');
 r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'WorkerCMS', theme: 'terang', donate_url: 'https://saweria.co/hozin' }, cookie); assert(r.status === 303, 'pengaturan: link donasi tersimpan');
 r = await call('GET', '/bio'); t = await r.text();
-assert(t.includes('https://saweria.co/hozin') && t.includes('Donasi sekarang'), 'bio: link donasi dari pengaturan tampil + tombol aktif');
+assert(/["']https:\/\/saweria\.co\/hozin["']/.test(t) && t.includes('Donasi sekarang'), 'bio: link donasi dari pengaturan tampil + tombol aktif');
 r = await call('GET', '/kendali/settings', null, cookie); t = await r.text();
 assert(t.includes('<label>AdSense</label>') && t.includes('Mati'), 'pengaturan: satu kolom AdSense tampil + status Mati saat kosong');
 assert(t.includes('name="donate_url"'), 'pengaturan: kolom link donasi tampil');
@@ -2077,7 +2077,7 @@ r = await call('GET', '/'); t = await r.text();
 assert(t.includes('adsbygoogle') && t.includes('ca-pub-1234567890123456'), 'AdSense: unit tampil di beranda bila client diisi');
 assert(t.includes('class="card adsense-box"') && t.includes('data-ad-status') && t.includes('MutationObserver'), 'AdSense: unit kosong disembunyikan — wrapper adsense-box + observer data-ad-status');
 assert(t.includes('class="card adsense-box" style="text-align:center;display:none"') && (t.includes("'filled'") || t.includes('"filled"')), 'AdSense: unit mulai tersembunyi, baru tampil bila data-ad-status=filled');
-assert(r.headers.get('content-security-policy') && r.headers.get('content-security-policy').includes('pagead2.googlesyndication.com'), 'AdSense: CSP dilonggarkan hanya untuk domain Google Ads');
+assert(r.headers.get('content-security-policy') && /(?:^|[\s;])https:\/\/pagead2\.googlesyndication\.com(?:[\s;]|$)/.test(r.headers.get('content-security-policy')), 'AdSense: CSP dilonggarkan hanya untuk domain Google Ads');
 // AdSense: satu kolom — tempel script lengkap diekstrak jadi ID polos
 r = await call('POST', '/kendali/settings', { csrf, step_up_password: 'test-admin-token', site_title: 'Hozin King', theme: 'gelap', adsense_client: '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9999999999999999" crossorigin="anonymous"></script>' }, cookie); assert(r.status === 303, 'AdSense: tempelan script lengkap tersimpan');
 r = await call('GET', '/'); t = await r.text();
