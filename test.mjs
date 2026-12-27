@@ -14,6 +14,8 @@ import { editorCard } from './editor.js';
 import { wibParts, computeReadingStats, pickFirstVisit, formatStopwatch, nextEventMs, countActiveSeconds } from './reading.js';
 // Host persis dari URL (bukan substring) untuk mock fetch di bawah.
 const hostOf = (value) => { try { return new URL(String(value)).hostname; } catch { return ''; } };
+// Ekstrak isi <script> pertama dengan pindai manual (bukan regex tag).
+const extractFirstScript = (html) => { const lower = String(html).toLowerCase(); const a = lower.indexOf('<script'); if (a === -1) return null; const b = String(html).indexOf('>', a); const c = lower.indexOf('</script', b + 1); return b === -1 || c === -1 ? null : [null, String(html).slice(b + 1, c)]; };
 
 class Stmt {
   constructor(db, sql) { this.db = db; this.sql = sql; this.args = []; }
@@ -2422,7 +2424,7 @@ const edNew = editorCard('<input name="csrf" value="x">');
 assert(edNew.includes('contenteditable="true"') && edNew.includes('id="edToolbar"') && edNew.includes('id="edDlgVideo"') && edNew.includes('id="edDlgLink"') && edNew.includes('id="edDlgImg"') && edNew.includes('id="viewPrevBtn"') && edNew.includes('name="body_mode" value="html"'), 'editor: rich text + toolbar + dialog video/tautan/gambar + pratinjau');
 assert(!edNew.includes('modeTextBtn') && !edNew.includes('Blok Mudah') && !edNew.includes('modeBlocksBtn'), 'editor: mode lama (Teks Biasa/Blok Mudah) sudah diganti');
 assert(edNew.includes('imgbbFile') && edNew.includes('name="title"') && edNew.includes('name="category"') && edNew.includes('name="tags"'), 'editor: ImgBB + Judul/Kategori/Tag tetap ada');
-const edScript = edNew.match(/<script\b[^>]*>([\s\S]*)<\/script\s*>/i)[1];
+const edScript = extractFirstScript(edNew)[1];
 let edScriptOk = true;
 try { new Function(edScript); } catch (e) { edScriptOk = false; }
 assert(edScriptOk, 'editor: skrip inline lolos parse (pelajaran: editor lama gagal parse karena \\n di regex)');
@@ -3012,7 +3014,7 @@ assert(t.includes('href="/kendali/cerpen-api"'), 'cerpen-admin: panel masuk nav 
 // (tombol Detail tidak bereaksi sama sekali). Cek parse semua blok <script>.
 for (const p83 of ['/kendali/cerpen-api', '/kendali/md-backup']) {
   const rr83 = await call('GET', p83, null, cookie); const hh83 = await rr83.text();
-  const blocks83 = [...hh83.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/ig)].map(m => m[1]);
+  const blocks83 = (() => { const out = []; let rest = hh83; for (;;) { const m = extractFirstScript(rest); if (!m) break; out.push(m[1]); const lower = rest.toLowerCase(); const c = lower.indexOf('</script', lower.indexOf('<script')); const e = rest.indexOf('>', c); if (e === -1) break; rest = rest.slice(e + 1); } return out; })();
   assert(blocks83.length > 0, 'skrip-inline: halaman ' + p83 + ' punya blok <script>');
   for (const b83 of blocks83) { let ok83 = true; try { new vm.Script(b83); } catch (e) { ok83 = false; } assert(ok83, 'skrip-inline: blok <script> di ' + p83 + ' lolos parse'); }
 }

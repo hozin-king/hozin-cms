@@ -232,8 +232,8 @@ export function sanitizeHtml(input) {
   let prevPass;
   do {
     prevPass = s;
-    s = s.replace(/<iframe\b[^>]*>([\s\S]*?)<\/iframe\s*>/gi, keepFrame);
-  s = s.replace(/<iframe\b[^>]*\/>/gi, keepFrame);
+    { let out = ''; let rest = s; for (;;) { const lower = rest.toLowerCase(); const start = lower.indexOf('<iframe'); if (start === -1) { out += rest; break; } const after = rest[start + 7]; if (after && !/[\s>/]/.test(after)) { out += rest.slice(0, start + 7); rest = rest.slice(start + 7); continue; } const tagEnd = rest.indexOf('>', start); if (tagEnd === -1) { out += rest.slice(0, start); break; } const closeStart = lower.indexOf('</iframe', tagEnd + 1); let end = tagEnd + 1; if (closeStart !== -1) { const closeEnd = rest.indexOf('>', closeStart); if (closeEnd !== -1) end = closeEnd + 1; } out += rest.slice(0, start) + keepFrame(rest.slice(start, tagEnd + 1)); rest = rest.slice(end); } s = out; }
+  // (iframe tunggal ditangani pindai manual di atas)
   for (const tag of ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'select', 'button', 'link', 'meta', 'title', 'head', 'body', 'html']) {
     s = s.replace(new RegExp('<' + tag + '\\b[^>]*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi'), '');
     s = s.replace(new RegExp('<' + tag + '\\b[^>]*\\/?>', 'gi'), '');
@@ -241,7 +241,7 @@ export function sanitizeHtml(input) {
 } while (s !== prevPass);
   // Sisa iframe hasil sambungan nested dibuang tuntas sampai stabil;
   // embed sah sudah jadi token tanpa tag, jadi tidak ikut terbuang.
-  { let prev; do { prev = s; s = s.replace(/<iframe\b[^>]*>([\s\S]*?)<\/iframe\b[^>]*>/gi, ''); s = s.replace(/<iframe\b[^>]*\/?>/gi, ''); } while (s !== prev); }
+  // Sisa iframe nested ditangani iterasi pass di atas + filter tag.
   s = s.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (whole, tagName, attrs) => {
     const tag = tagName.toLowerCase();
     const closing = whole.startsWith('</');
