@@ -3645,7 +3645,7 @@ assert(r.status === 426 && (await r.json()).reason === 'version_unknown', 'cerpe
 // bukan bergantung pada rate limit jaringan sungguhan).
 const fetchBeforeCerpenV = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
-  if (hostOf(url) === 'github.com' || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
+  if (['github.com', 'api.github.com'].includes(hostOf(url)) || ['data.jsdelivr.com', 'cdn.jsdelivr.net'].includes(hostOf(url))) throw new Error('github down (uji fallback)');
   return fetchBeforeCerpenV(url, init);
 };
 // v1.1.38: gerbang memanggil resolveCerpenRelease di tiap request, jadi
@@ -3790,7 +3790,7 @@ env.BACKUP_DB.cerpenVersion = [{ key: 'latest', tag: 'v1.1.39', version: '1.1.39
 // penegakan hitungan (tags tak lengkap) — sync lama lolos sementara.
 resetCerpenReleaseCacheForTest();
 globalThis.fetch = async (url, init) => {
-  if (hostOf(url) === 'github.com' || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
+  if (['github.com', 'api.github.com'].includes(hostOf(url)) || ['data.jsdelivr.com', 'cdn.jsdelivr.net'].includes(hostOf(url))) throw new Error('github down (uji fallback)');
   return fetchBeforeCerpenLive(url, init);
 };
 env.DB.rateLimits = new Map();
