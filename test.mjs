@@ -12,6 +12,8 @@ import { checkRateLimit } from './security.js';
 import { tagLinks } from './content.js';
 import { editorCard } from './editor.js';
 import { wibParts, computeReadingStats, pickFirstVisit, formatStopwatch, nextEventMs, countActiveSeconds } from './reading.js';
+// Host persis dari URL (bukan substring) untuk mock fetch di bawah.
+const hostOf = (value) => { try { return new URL(String(value)).hostname; } catch { return ''; } };
 
 class Stmt {
   constructor(db, sql) { this.db = db; this.sql = sql; this.args = []; }
@@ -1594,7 +1596,7 @@ const env = { DB: new MockDB(), BACKUP_DB: new MockDB(), ADMIN_TOKEN: 'test-admi
 const resendCalls = [];
 const realFetch0 = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
-  if (String(url).includes('api.resend.com')) {
+  if (hostOf(url) === 'api.resend.com') {
     resendCalls.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
     return { ok: true, status: 200, json: async () => ({ id: 're_test123' }), text: async () => '{}' };
   }
@@ -1853,7 +1855,7 @@ assert(themes.gelap.render({ siteTitle: 'WorkerCMS', pageTitle: 'X', content: ''
 assert(themes.majalah.render({ siteTitle: 'WorkerCMS', pageTitle: 'X', content: '' }).includes('Georgia'), 'tema majalah: font serif berbeda dari terang/gelap');
 assert(themes.minimal.render({ siteTitle: 'WorkerCMS', pageTitle: 'X', content: '' }).includes('border-radius:8px'), 'tema minimal: radius kartu berbeda');
 const terangHtml = themes.terang.render({ siteTitle: 'WorkerCMS', pageTitle: 'X', content: '' });
-assert(terangHtml.includes('width=device-width') && terangHtml.includes('@media (max-width:600px)') && terangHtml.includes('min-height:44px'), 'tema responsif: viewport + breakpoint HP + target sentuh 44px');
+assert(terangHtml.includes('width=device-width') && terangHtml.includes('@media (max-width:640px)') && terangHtml.includes('min-height:44px'), 'tema responsif: viewport + breakpoint HP + target sentuh 44px');
 // 10b. Navbar modern (11 Nov 2026): klasik default tidak berubah,
 // modern memuat pill + tab bar + palette + endpoint postingan.
 const klasikHtml = themes.terang.render({ siteTitle: 'WorkerCMS', pageTitle: 'X', content: '' });
@@ -2041,7 +2043,7 @@ r = await call('POST', '/kendali/comments/approve', { csrf, id: String(commentId
 // 19. Ikon mata animasi sinkron WIB (perintah pemilik 30 Okt 2026 12:31)
 // Bukan emoji; SVG + keyframes kedip 4 detik + footer script sinkron fase
 r = await call('GET', '/'); t = await r.text();
-assert(t.includes('class="view-eye"') && t.includes('eyeBlink') && t.includes('Date.now()%4000'), 'mata: SVG animasi kedip sinkron jam dinding, bukan emoji');
+assert(t.includes('class="view-eye"') && t.includes('eye-blink') && t.includes('@keyframes eyeBlink') && t.includes('Date.now() % 4000'), 'mata: SVG animasi kedip sinkron jam dinding, bukan emoji');
 assert(t.includes('viewBox="0 0 32 28"') && t.includes('width:22px'), 'mata: bentuk bulat terbuka, bukan sipit, dan ukuran lebih besar');
 assert(!t.includes('👁'), 'mata: tidak ada emoji mata di halaman mana pun');
 // 20. URL post profesional + sitemap + AdSense + plugin keamanan
@@ -2420,7 +2422,7 @@ const edNew = editorCard('<input name="csrf" value="x">');
 assert(edNew.includes('contenteditable="true"') && edNew.includes('id="edToolbar"') && edNew.includes('id="edDlgVideo"') && edNew.includes('id="edDlgLink"') && edNew.includes('id="edDlgImg"') && edNew.includes('id="viewPrevBtn"') && edNew.includes('name="body_mode" value="html"'), 'editor: rich text + toolbar + dialog video/tautan/gambar + pratinjau');
 assert(!edNew.includes('modeTextBtn') && !edNew.includes('Blok Mudah') && !edNew.includes('modeBlocksBtn'), 'editor: mode lama (Teks Biasa/Blok Mudah) sudah diganti');
 assert(edNew.includes('imgbbFile') && edNew.includes('name="title"') && edNew.includes('name="category"') && edNew.includes('name="tags"'), 'editor: ImgBB + Judul/Kategori/Tag tetap ada');
-const edScript = edNew.match(/<script>([\s\S]*)<\/script>/)[1];
+const edScript = edNew.match(/<script\b[^>]*>([\s\S]*)<\/script\s*>/i)[1];
 let edScriptOk = true;
 try { new Function(edScript); } catch (e) { edScriptOk = false; }
 assert(edScriptOk, 'editor: skrip inline lolos parse (pelajaran: editor lama gagal parse karena \\n di regex)');
@@ -3010,7 +3012,7 @@ assert(t.includes('href="/kendali/cerpen-api"'), 'cerpen-admin: panel masuk nav 
 // (tombol Detail tidak bereaksi sama sekali). Cek parse semua blok <script>.
 for (const p83 of ['/kendali/cerpen-api', '/kendali/md-backup']) {
   const rr83 = await call('GET', p83, null, cookie); const hh83 = await rr83.text();
-  const blocks83 = [...hh83.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const blocks83 = [...hh83.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/ig)].map(m => m[1]);
   assert(blocks83.length > 0, 'skrip-inline: halaman ' + p83 + ' punya blok <script>');
   for (const b83 of blocks83) { let ok83 = true; try { new vm.Script(b83); } catch (e) { ok83 = false; } assert(ok83, 'skrip-inline: blok <script> di ' + p83 + ' lolos parse'); }
 }
@@ -3560,7 +3562,7 @@ const ghCalls = [];
 const fetchBeforeFbm = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.includes('api.github.com')) {
+  if (hostOf(u) === 'api.github.com') {
     ghCalls.push(u);
     const auth = (init && init.headers && (init.headers.authorization || init.headers.Authorization)) || '';
     if (!String(auth).startsWith('Bearer ghp_test')) {
@@ -3643,7 +3645,7 @@ assert(r.status === 426 && (await r.json()).reason === 'version_unknown', 'cerpe
 // bukan bergantung pada rate limit jaringan sungguhan).
 const fetchBeforeCerpenV = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
-  if (String(url).includes('github.com') || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
+  if (hostOf(url) === 'github.com' || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
   return fetchBeforeCerpenV(url, init);
 };
 // v1.1.38: gerbang memanggil resolveCerpenRelease di tiap request, jadi
@@ -3686,7 +3688,7 @@ let cerpenReleasesUji = [
 let cerpenGhCalls = 0;
 const fetchBeforeCerpenLive = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
-  if (String(url).includes('api.github.com/repos/hozin-king/cerpen-hozin/releases')) {
+  if (hostOf(url) === 'api.github.com' && new URL(String(url)).pathname.startsWith('/repos/hozin-king/cerpen-hozin/releases')) {
     cerpenGhCalls++;
     return { ok: true, status: 200, json: async () => cerpenReleasesUji, text: async () => '[]' };
   }
@@ -3788,7 +3790,7 @@ env.BACKUP_DB.cerpenVersion = [{ key: 'latest', tag: 'v1.1.39', version: '1.1.39
 // penegakan hitungan (tags tak lengkap) — sync lama lolos sementara.
 resetCerpenReleaseCacheForTest();
 globalThis.fetch = async (url, init) => {
-  if (String(url).includes('github.com') || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
+  if (hostOf(url) === 'github.com' || String(url).includes('jsdelivr')) throw new Error('github down (uji fallback)');
   return fetchBeforeCerpenLive(url, init);
 };
 env.DB.rateLimits = new Map();
@@ -3818,7 +3820,7 @@ const refsTextUji = [
 const fetchBeforeRefs = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.includes('api.github.com')) throw new Error('github api rate-limited (uji refs)');
+  if (hostOf(u) === 'api.github.com') throw new Error('github api rate-limited (uji refs)');
   if (u.includes('info/refs?service=git-upload-pack')) return { ok: true, status: 200, json: async () => ({}), text: async () => refsTextUji };
   if (u.includes('/releases/tag/v1.1.31.1')) return { ok: true, status: 200, json: async () => ({}), text: async () => '<html><relative-time datetime="2026-11-14T16:30:49Z"></relative-time></html>' };
   return fetchBeforeRefs(u, init);
@@ -3838,9 +3840,9 @@ resetCerpenReleaseCacheForTest();
 const fetchBeforeJd = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.includes('api.github.com')) throw new Error('github api rate-limited (uji jsdelivr)');
+  if (hostOf(u) === 'api.github.com') throw new Error('github api rate-limited (uji jsdelivr)');
   if (u.includes('info/refs?service=git-upload-pack')) return { ok: false, status: 403, json: async () => ({}), text: async () => '' };
-  if (u.includes('data.jsdelivr.com')) return { ok: true, status: 200, json: async () => ({ tags: {}, versions: ['1.1.31.1', '1.1.31', '1.1.30.3', '1.1.30.2', '1.1.30.1', '1.1.30', '1.1.29', '1.1.28', '1.2.0-beta'] }), text: async () => '{}' };
+  if (hostOf(u) === 'data.jsdelivr.com') return { ok: true, status: 200, json: async () => ({ tags: {}, versions: ['1.1.31.1', '1.1.31', '1.1.30.3', '1.1.30.2', '1.1.30.1', '1.1.30', '1.1.29', '1.1.28', '1.2.0-beta'] }), text: async () => '{}' };
   if (u.includes('/releases/tag/v1.1.31.1')) return { ok: true, status: 200, json: async () => ({}), text: async () => '<html><relative-time datetime="2026-11-14T16:30:49Z"></relative-time></html>' };
   return fetchBeforeJd(u, init);
 };
@@ -3859,9 +3861,9 @@ resetCerpenReleaseCacheForTest();
 const fetchBeforeNoPub = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.includes('api.github.com')) throw new Error('github api rate-limited (uji published_at)');
+  if (hostOf(u) === 'api.github.com') throw new Error('github api rate-limited (uji published_at)');
   if (u.includes('info/refs?service=git-upload-pack')) return { ok: false, status: 403, json: async () => ({}), text: async () => '' };
-  if (u.includes('data.jsdelivr.com')) return { ok: true, status: 200, json: async () => ({ tags: {}, versions: ['1.1.31.1', '1.1.31', '1.1.30.3'] }), text: async () => '{}' };
+  if (hostOf(u) === 'data.jsdelivr.com') return { ok: true, status: 200, json: async () => ({ tags: {}, versions: ['1.1.31.1', '1.1.31', '1.1.30.3'] }), text: async () => '{}' };
   if (u.includes('/releases/tag/')) return { ok: false, status: 403, json: async () => ({}), text: async () => '' };
   return fetchBeforeNoPub(u, init);
 };

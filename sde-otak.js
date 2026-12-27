@@ -93,7 +93,15 @@ async function sdeLog(env, keyId, hasil) {
 }
 
 function generatePersonalKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  // Rejection sampling: 256 bukan kelipatan panjang alfabet, jadi byte
+  // di atas kelipatan terbesar dibuang agar tiap karakter equiprobable.
+  const limit = Math.floor(256 / KEY_ALPHABET.length) * KEY_ALPHABET.length;
+  const bytes = [];
+  while (bytes.length < 16) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b < limit && bytes.length < 16) bytes.push(b);
+    }
+  }
   let out = 'SDE-';
   for (let g = 0; g < 4; g++) {
     if (g) out += '-';

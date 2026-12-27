@@ -170,7 +170,7 @@ function minifyInlineJs(code, label) {
 // Cari blok <script>...</script> (penutup </script> atau <\/script>) di teks.
 // Lewati kemunculan di dalam komentar baris penuh (baris diawali //).
 function* findScriptBlocks(src) {
-  const re = /<script[^>]*>/g;
+  const re = /<script\b[^>]*>/gi;
   let m;
   while ((m = re.exec(src))) {
     const lineStart = src.lastIndexOf('\n', m.index) + 1;

@@ -162,7 +162,11 @@ export function videoEmbedUrl(u) {
   return null;
 }
 export function stripTags(s) {
-  return String(s ?? '').replace(/<[^>]*>/g, '');
+  // Ulangi sampai stabil: satu pass bisa menyambung sisa menjadi tag baru.
+  let out = String(s ?? '');
+  let prev;
+  do { prev = out; out = out.replace(/<[^>]*>/g, ''); } while (out !== prev);
+  return out;
 }
 // Sanitasi HTML mode (editor HTML / blok): daftar putih tag + atribut saja.
 // Yang dibuang total: script/style/iframe/object/embed/form dan isinya,
@@ -206,7 +210,7 @@ export function isImageMagic(head) {
 }
 export function sanitizeHtml(input) {
   let s = String(input || '');
-  s = s.replace(/<!--[\s\S]*?-->/g, '');
+  { let prev; do { prev = s; s = s.replace(/<!--[\s\S]*?-->/g, ''); } while (s !== prev); }
   // iframe HANYA dari host embed yang diizinkan (YouTube/Vimeo): tukar dulu
   // dengan token supaya tidak ikut dibuang bersama iframe jahat di bawah,
   // lalu kembalikan dalam bentuk kanonis setelah sanitasi. URL file video
@@ -223,12 +227,18 @@ export function sanitizeHtml(input) {
     embeds.push('<iframe src="' + esc(v.embed) + '" title="' + title + '" width="560" height="315" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="' + allow + '" allowfullscreen></iframe>');
     return '__HOZIN_EMBED_' + (embeds.length - 1) + '__';
   };
-  s = s.replace(/<iframe\b[^>]*>([\s\S]*?)<\/iframe\s*>/gi, keepFrame);
+  // Ulangi pass berbahaya sampai stabil: penghapusan satu pass bisa
+  // menyambung sisa menjadi tag/iframe baru (nested construction).
+  let prevPass;
+  do {
+    prevPass = s;
+    s = s.replace(/<iframe\b[^>]*>([\s\S]*?)<\/iframe\s*>/gi, keepFrame);
   s = s.replace(/<iframe\b[^>]*\/>/gi, keepFrame);
   for (const tag of ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'select', 'button', 'link', 'meta', 'title', 'head', 'body', 'html']) {
     s = s.replace(new RegExp('<' + tag + '\\b[^>]*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi'), '');
     s = s.replace(new RegExp('<' + tag + '\\b[^>]*\\/?>', 'gi'), '');
   }
+} while (s !== prevPass);
   s = s.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (whole, tagName, attrs) => {
     const tag = tagName.toLowerCase();
     const closing = whole.startsWith('</');

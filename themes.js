@@ -27,7 +27,7 @@ function baseCss(def) {
     `@media (min-width:641px) and (max-width:900px){main,footer{max-width:680px;padding:16px 18px}}` +
     `@media (min-width:901px){main,footer{max-width:${maxWidth + 40}px;padding:24px 20px}}` +
     `footer{width:100%;max-width:${maxWidth}px;margin:0 auto;padding:20px 14px;color:${muted};font-size:13px;margin-top:auto;border-top:1px solid ${border}}` +
-    `.view-eye{display:inline-block;width:22px;height:20px;vertical-align:-5px}.view-eye svg{width:22px;height:20px;display:block}` +
+    `.view-eye{display:inline-block;width:22px;height:20px;vertical-align:-5px}.view-eye svg{width:22px;height:20px;display:block}.view-eye .eye-blink{transform-origin:center;transform-box:fill-box;animation:eyeBlink 4s infinite}@keyframes eyeBlink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}` +
     // Optimistic UI (vote) + Skeleton shimmer + Progress bar (3 Des 2026):
     // tombol vote aktif diberi garis tepi supaya state-nya kelihatan;
     // .cms-skel = placeholder berkilau selama konten async dimuat;
@@ -36,7 +36,7 @@ function baseCss(def) {
     `.cms-skel{position:relative;overflow:hidden;background:${border};border-radius:8px}` +
     `.cms-skel::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:cms-skel 1.2s infinite;transform:translateX(-100%)}` +
     `@keyframes cms-skel{to{transform:translateX(100%)}}` +
-    `@media (prefers-reduced-motion:reduce){.cms-skel::after{animation:none}}` +
+    `@media (prefers-reduced-motion:reduce){.cms-skel::after{animation:none}.view-eye .eye-blink{animation:none}}` +
     `.cms-progress{height:8px;border-radius:999px;background:${border};overflow:hidden}` +
     `.cms-progress-bar{display:block;height:100%;width:0%;border-radius:999px;background:${accent};transition:width .18s ease}` +
     `.cms-progress-label{font-size:13px;color:${muted};margin:4px 0 0}` +
@@ -196,7 +196,7 @@ function shell(css, def, siteTitle, pageTitle, content, siteAvatar, metaDesc = '
   const modern = navbar === 'modern';
   const brandHtml = `<a class="brand" href="/">${avatarHtml || `<span class="mark">${markSvg}</span>`}${siteTitle}</a>`;
   const headerHtml = modern ? navPillHtml(brandHtml) : `<header>${brandHtml}<nav><a href="/">Beranda</a><a href="/akun">Akun</a></nav></header>`;
-  const footerScript = `<script>(function(){try{var yr=document.getElementById('copyr');if(yr){var y=new Date().getFullYear();yr.textContent=y>2024?('2024–'+y):'2024'}}catch(e){}})();<\/script>`;
+  const footerScript = `<script>(function(){try{var eyeDelay=-(Date.now() % 4000);document.querySelectorAll('.view-eye .eye-blink').forEach(function(el){el.style.animationDelay=eyeDelay+'ms';});var yr=document.getElementById('copyr');if(yr){var y=new Date().getFullYear();yr.textContent=y>2024?('2024–'+y):'2024'}}catch(e){}})();<\/script>`;
   // Tombol Salin di tiap blok kode (port dari live v44, v42 8 Nov 2026):
   // bungkus tiap <pre> jadi .codebox + tombol Salin (clipboard API +
   // fallback execCommand) + label bahasa.
@@ -206,7 +206,7 @@ function shell(css, def, siteTitle, pageTitle, content, siteAvatar, metaDesc = '
 }
 const themeDefs = {
   terang: { name: 'Terang', bg: '#f8f9fa', fg: '#1a1a1a', card: '#fff', muted: '#5f6b7a', accent: '#2563eb', border: '#e5e7eb', font: 'Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif', radius: 10, maxWidth: 720 },
-  gelap: { name: 'Gelap', bg: '#0f1419', fg: '#e7e9ea', card: '#1a1f26', muted: '#8b98a5', accent: '#3b82f6', border: '#2f3336', font: 'Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif', radius: 10, maxWidth: 720 },
+  gelap: { name: 'Gelap', bg: '#05070d', fg: '#e7e9ea', card: '#1a1f26', muted: '#8b98a5', accent: '#3b82f6', border: '#2f3336', font: 'Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif', radius: 10, maxWidth: 720 },
   majalah: { name: 'Majalah', bg: '#faf8f5', fg: '#1c1917', card: '#fff', muted: '#78716c', accent: '#1d4ed8', border: '#e7e5e4', font: 'Georgia,"Times New Roman",serif', radius: 8, maxWidth: 760 },
   minimal: { name: 'Minimal', bg: '#fff', fg: '#171717', card: '#fff', muted: '#737373', accent: '#171717', border: '#e5e5e5', font: 'Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif', radius: 6, maxWidth: 680 },
 };
