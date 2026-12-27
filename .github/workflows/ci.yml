@@ -6,7 +6,7 @@ on:
     branches: [main]
 permissions:
   contents: read
-  jobs:
+jobs:
   test:
     name: node test.mjs
     runs-on: ubuntu-latest
