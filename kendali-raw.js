@@ -1,7 +1,7 @@
 // Hozin Raw — raw seperti GitHub, gabungan Hozin CMS.
 // Rute publik: /raw (buat), /raw/<id> (lihat), /raw/<id>/<nama-file> (raw mentah),
 // /raw/<id>/raw (raw mentah). Admin penuh: /kendali/raw (super admin CMS sama).
-// Semua metadata + isi disimpan di D1 stopwatch-db (binding env.DB), tabel raw_items.
+// Semua metadata + isi disimpan di D1 stopwatch-db (binding env.BACKUP_DB), tabel raw_items.
 // Anonim boleh buat (dibatasi ukuran+rate), menerima owner token sekali tampil untuk
 // edit/hapus miliknya. Admin (isSuperAdmin CMS) full: lihat/edit/hapus semua.
 // Akses per item: public | password | private(admin/owner token). Expired opsional,
@@ -160,7 +160,7 @@ async function rateLimitAnon(db, request) {
   return true;
 }
 export async function cleanupExpiredRaw(env) {
-  const db = env?.DB; if (!db) return 0;
+  const db = env?.BACKUP_DB; if (!db) return 0;
   await ensureSchema(db);
   const r = await db.prepare("DELETE FROM raw_items WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(Date.now()).run();
   await db.prepare("DELETE FROM raw_rate WHERE window_start < ?").bind(Date.now() - 86400000).run();
@@ -338,7 +338,7 @@ export async function handleRaw(request, env, opts = {}) {
   const isRaw = path === "/raw" || path.startsWith("/raw/");
   const isAdminRaw = path === "/kendali/raw" || path.startsWith("/kendali/raw/");
   if (!isRaw && !isAdminRaw) return null;
-  const db = env?.DB;
+  const db = env?.BACKUP_DB;
   if (!db) return json({ ok: false, error: "db_belum_terpasang", message: "Binding D1 DB (stopwatch-db) belum terpasang di Worker CMS." }, 503);
   await ensureSchema(db);
   const method = request.method.toUpperCase();
