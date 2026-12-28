@@ -23,7 +23,7 @@
 // Deploy: esbuild worker.js --bundle --format=esm, upload dengan binding D1 bernama DB + secret ADMIN_TOKEN.
 // Catatan deploy root: Worker ini MENGGANTIKAN isi root bila di-route ke domain utama.
 // Situs lama yang ada di root harus dipindah ke subdomain dulu bila root mau jadi CMS ini.
-import { themes, adsenseHead } from './themes.js';
+import { themes, adsenseHead } from './themes.js';import { handleRaw, KENDALI_RAW_MENU_HTML } from './kendali-raw.js';
 import { pluginDefs } from './plugins.js';
 import { esc, para, slugify, sanitizeHtml, html, redirect, parseCookies, clientIp, randomHex, parseTags, tagSlug, readCappedBody, sha256Hex, b64url, safeEqualHex, isImageMagic } from './util.js';
 import { renderMarkdown } from './markdown.js';
@@ -386,7 +386,7 @@ body.nav-modern{padding-bottom:132px}
 </style>`;
 
 function adminNav(current) {
-  const items = [['/kendali', 'Dashboard'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse'], ['/kendali/sde-kunci', 'Kunci SDE'], ['/kendali/perisai', 'Perisai']];
+  const items = [['/kendali', 'Dashboard'], ['/kendali/raw', 'Raw'], ['/kendali/super', 'Super Panel'], ['/kendali/posts', 'Post'], ['/kendali/posts/new', 'Post Baru'], ['/kendali/comments', 'Komentar'], ['/kendali/users', 'Akun'], ['/kendali/baca', 'Waktu Baca'], ['/kendali/plugins', 'Plugin'], ['/kendali/settings', 'Pengaturan'], ['/kendali/sessions', 'Sesi'], ['/kendali/backup', 'Backup'], ['/kendali/cerpen-api', 'Cerpen API'], ['/kendali/koin', 'Koin'], ['/kendali/cerpen-pantau', 'Pantau Cerpen'], ['/kendali/statistik', 'Statistik'], ['/kendali/laporan', 'Laporan'], ['/kendali/md-backup', 'Backup .md'], ['/kendali/tamper', 'Tamper'], ['/kendali/taptap', 'Tap Tap'], ['/kendali/dl', 'Link Download'], ['/kendali/hub', 'Hub Muse'], ['/kendali/room', 'Room Muse'], ['/kendali/sde-kunci', 'Kunci SDE'], ['/kendali/perisai', 'Perisai']];
   return ADMIN_CSS + '<nav class="adm-nav" aria-label="Navigasi admin">' + items.map(([href, label]) => '<a href="' + href + '"' + (href === current ? ' class="on" aria-current="page"' : '') + '>' + label + '</a>').join('') + '</nav>';
 }
 
@@ -3124,7 +3124,7 @@ async function handleFetch(request, env, ctx) {
       if (threatRes) return threatRes;
     }
 
-    // ---- Publik: event super admin PC Builder (game v1.0.3) ----
+    const rawRes = await handleRaw(request, env, { isSuperAdmin: (req, e) => isAdmin(req, e) }); if (rawRes) return rawRes; // ---- Publik: event super admin PC Builder (game v1.0.3) ----
     // Game hanya cek apakah respons mengandung kata "discount" (case-insensitive).
     // Jadi saat event NONAKTIF, respons sengaja TIDAK mengandung kata itu sama sekali,
     // supaya game tidak salah memberi diskon. Saat AKTIF, respons mengandung
